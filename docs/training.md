@@ -46,7 +46,9 @@ The added audio helped mostly where it matched: Common Voice 19 test shares the 
 |---|---|---|
 | `--epochs` | 10 | The learning rate warms up for at most 200 steps, then follows a cosine down to 5%. |
 | `--blocks` | 1 | Blocks of the draft model. Each starts as a copy of one of Qwen's last decoder layers. |
-| `--vocab` | 32768 | The draft model picks among this many of the most frequent tokens of the transcripts. 0 for all 151,936. |
+| `--carry` | `post` | The state passed on to the next guess: after the last RMSNorm (`post`) or before it (`add`, the previous recipe). |
+| `--vocab` | 0 | Train on this many of the most frequent tokens of the transcripts only. 0 for all 151,936. All of them need more GPU memory: 0.6B fits in 8 GB, and we trained 1.7B on a 16 GB card. |
+| `--no-score-vocab` | off | By default the finished draft model picks only among the tokens of the transcripts, Chinese characters, English words in lower, title or upper case, digits, spaces and pieces of characters (about 95,000 with our data). The models saved after each epoch keep all tokens. |
 | `--no-rope` | rope on | Without it, the blocks do not know where the audio and the token are. |
 | `--memory` | `deep` | What the blocks attend to: Qwen's hidden state at the audio positions after the layer chosen in `features` (`deep`), or the output of the audio encoder (`aut`). |
 | `--guesses` | 5 | Tokens to guess in a row. Train more than you will use. |
@@ -89,7 +91,8 @@ Designs compared on the 0.6B model, after 3 epochs of a 6-epoch schedule (the fi
   Layers 18 and 21 were within 0.05 of each other, and we kept 21. The block starts as a copy of Qwen's last layer either way; with a randomly initialized block, layer 27 still beat the encoder output by about 0.3 tokens per round, so the copy is not why the decoder states work.
 * **Rope helps a little on its own.**
 * **One block is almost as good as two, and on a Mac it is faster**, because every guess reads the block's weights.
-* **The 32,768-token vocabulary covers 99.9% of the transcripts it is built from** (99.94% for the 0.6B data above, 99.88% and 99.92% for the full data of the released 0.6B and 1.7B models) and makes a guess several times cheaper on a Mac, where scoring 151,936 tokens took most of the time of a guess.
+* **The 32,768-token vocabulary of the previous recipe covers 99.9% of the transcripts it is built from** (99.94% for the 0.6B data above, 99.88% and 99.92% for the full data of the released 0.6B and 1.7B models) and makes a guess several times cheaper on a Mac, where scoring 151,936 tokens took most of the time of a guess.
+* **But it misses tokens of other audio.** It covers only 92% of what Qwen writes for LibriSpeech test-clean and 94% for AISHELL-1. That is why the current recipe trains on all tokens and scores about 95,000, which cover at least 99.6% on every test set we use.
 * An 8-bit draft model and stopping when the draft model is unsure did not make the Mac faster.
 * Terms in the system prompt (1–3 that occur and 2–6 that do not) changed tokens per round by less than 0.1.
 

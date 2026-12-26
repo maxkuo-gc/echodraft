@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qwen3-asr-draft"
-version = "0.1.0"
+version = "0.2.0"
 description = "Train a small draft model that makes a Qwen3-ASR model decode faster through speculative decoding"
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,6 +20,7 @@ classifiers = [
   "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 dependencies = [
+  "huggingface-hub>=0.30",
   "numpy>=1.26",
   # The decoder is rebuilt from the layers of Qwen3ASRForConditionalGeneration, so a new release can break it.
   "qwen-asr>=0.0.6,<0.1",

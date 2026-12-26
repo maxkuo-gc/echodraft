@@ -211,8 +211,9 @@ def every_chunk(folders: Sequence[Path]) -> list[Item]:
     return [x for folder, name in names for x in read_pack(folder, name)]
 
 
-def most_frequent_tokens(where: dict[str, tuple[Path, str]], n: int) -> list[int]:
+def most_frequent_tokens(where: dict[str, tuple[Path, str]], n: int | None) -> list[int]:
     """The tokens that occur most often in the training answers, end token included, most frequent first.
+    With `n` None, all that occur.
 
     Among tokens with the same count, the one that comes first in the data comes first.
     """

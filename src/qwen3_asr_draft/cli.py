@@ -58,6 +58,8 @@ def _train(args: argparse.Namespace) -> None:
         guesses=args.guesses,
         blocks=args.blocks,
         vocab=args.vocab,
+        score_vocab=args.score_vocab,
+        carry=args.carry,
         rope=args.rope,
         memory=args.memory,
         seed=args.seed,
@@ -149,7 +151,20 @@ def _parser() -> argparse.ArgumentParser:
     train.add_argument("--epochs", type=_positive, default=10)
     train.add_argument("--blocks", type=_positive, default=1)
     train.add_argument(
-        "--vocab", type=int, default=32768, help="most frequent tokens to pick among; 0 for all"
+        "--vocab", type=int, default=0, help="train on this many of the most frequent tokens; 0 for all"
+    )
+    train.add_argument(
+        "--no-score-vocab",
+        dest="score_vocab",
+        action="store_false",
+        help="let the finished draft model pick among all tokens, not only those of the training answers, "
+        "Chinese characters and English words",
+    )
+    train.add_argument(
+        "--carry",
+        choices=["post", "add"],
+        default="post",
+        help="the state passed on to the next guess: after the last norm (post) or before it (add)",
     )
     train.add_argument("--no-rope", dest="rope", action="store_false", help="no positions in the blocks")
     train.add_argument("--memory", choices=["deep", "aut"], default="deep")

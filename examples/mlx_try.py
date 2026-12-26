@@ -50,6 +50,7 @@ class Config:
     rope_theta: float = 0.0
     memory: str = "aut"
     memory_layer: int = 27
+    carry: str = "add"  # "post": the state after the last norm goes on to the next guess
     base_model: str = ""
 
 
@@ -109,9 +110,13 @@ class Draft(nn.Module):
         content = json.loads((folder / "config.json").read_text())
         known = {f.name: content[f.name] for f in fields(Config) if f.name in content}
         known["middle"] = tuple(known["middle"])
+        if known.get("carry", "add") not in ("add", "post"):
+            raise SystemExit(f"unknown carry {known['carry']!r}: this draft model needs a newer mlx_try.py")
         draft = cls(Config(**known))
         weights = mx.load(str(folder / "model.safetensors"))
         vocab_ids = weights.pop("vocab_ids", None)
+        if "post_norm.weight" in weights:  # the name of the last norm when its output goes on (carry "post")
+            weights["out.weight"] = weights.pop("post_norm.weight")
         draft.load_weights([(k, v.astype(dtype)) for k, v in weights.items()], strict=True)
         draft.vocab_ids = vocab_ids  # token ids of the draft model's own list, or None for all of Qwen's
         mx.eval(draft.parameters())
@@ -145,7 +150,9 @@ class Draft(nn.Module):
             state = state + self.we(embed(token)[:, None])
             for block, seen in zip(self.blocks, audio, strict=True):
                 state = block(state, seen, pos + step)
-            best = mx.argmax(score(self.out(state)[:, 0]), axis=-1)
+            normed = self.out(state)
+            best = mx.argmax(score(normed[:, 0]), axis=-1)
+            state = normed if self.c.carry == "post" else state
             token = self.vocab_ids[best] if self.vocab_ids is not None else best
             guesses.append(token)
         return mx.stack(guesses, axis=1)

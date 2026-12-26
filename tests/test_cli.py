@@ -62,10 +62,11 @@ def test_a_long_file_without_the_vad_is_an_error(write_wav, tmp_path, monkeypatc
 
 def test_the_defaults_are_the_chosen_recipe():
     args = _parser().parse_args(["train", "--model", "m", "--features", "f", "--out", "o"])
+    assert args.carry == "post" and args.score_vocab
     assert (args.epochs, args.blocks, args.vocab, args.rope, args.memory, args.guesses, args.seed) == (
         10,
         1,
-        32768,
+        0,
         True,
         "deep",
         5,

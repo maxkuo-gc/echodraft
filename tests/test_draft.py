@@ -48,9 +48,10 @@ def test_rope_depends_only_on_the_distance():
 
 @pytest.mark.parametrize("vocab", [0, 40])
 @pytest.mark.parametrize("memory", ["deep", "aut"])
-def test_guessing_agrees_with_the_training_pass(vocab, memory):
+@pytest.mark.parametrize("carry", ["add", "post"])
+def test_guessing_agrees_with_the_training_pass(vocab, memory, carry):
     """Training sees all positions at once, decoding one round at a time, from an absolute position."""
-    config = _with(vocab=vocab, memory=memory)
+    config = _with(vocab=vocab, memory=memory, carry=carry)
     draft, words = _random(config), _words()
     if vocab:
         draft.set_vocab(torch.randperm(1000)[:vocab])
@@ -154,6 +155,63 @@ def test_a_draft_without_a_vocabulary_has_no_token_list(tmp_path):
     assert Draft.load(tmp_path).config.vocab == 0
 
 
+def test_post_norm_keeps_the_passed_on_state_at_the_same_size():
+    """Without it the state grows with every guess, and guesses beyond the trained ones go wrong."""
+    words = _words()
+    item = {
+        "deep": torch.randn(7, WIDTH),
+        "audio": torch.randn(7, WIDTH),
+        "states": torch.randn(4, 4, WIDTH),
+        "tokens": torch.randint(0, 1000, (4,)),
+    }
+    batch = load_batch([item], 8, "deep")
+    seen = {}
+    for carry in ("add", "post"):
+        draft = _random(_with(carry=carry))
+        states = []
+        step = draft.step
+        draft.step = lambda state, *rest, step=step, states=states: states.append(state) or step(state, *rest)
+        with torch.no_grad():
+            audio = draft.encode_audio(batch.audio, batch.audio_pos)
+            outputs = draft(
+                draft.join(batch.states), batch.previous, audio, batch.audio_mask, words, batch.first_pos
+            )
+        seen[carry] = [state.pow(2).mean().sqrt().item() for state in states]
+        # what goes on is the scored output itself (post) or something else (add)
+        assert all(torch.equal(a, b) for a, b in zip(states[1:], outputs, strict=False)) == (carry == "post")
+    assert seen["add"][-1] > 1.5 * seen["add"][1]
+    assert seen["post"][-1] == pytest.approx(seen["post"][1], rel=0.05)
+
+
+def test_an_older_version_cannot_load_a_post_norm_draft(tmp_path):
+    """It would ignore `carry` and decode with the wrong state, so the weight it looks for is not there."""
+    draft = _random(_with(carry="post"))
+    draft.save(tmp_path)
+    stored = load_file(tmp_path / "model.safetensors")
+    assert "out.weight" not in stored and "post_norm.weight" in stored
+    with pytest.raises(RuntimeError, match=r"out\.weight"):
+        Draft(_with()).load_state_dict(stored)
+    again = Draft.load(tmp_path)
+    assert again.config.carry == "post"
+    torch.testing.assert_close(again.out.weight, draft.out.weight.half().float())
+
+
+def test_an_unknown_carry_is_an_error():
+    with pytest.raises(InputError, match="newer"):
+        _with(carry="something else")
+
+
+def test_a_shorter_token_list_after_training():
+    draft, words = _random(_with(carry="post")), _words()
+    ids = [3, 7, 11, 500, 501]
+    short = draft.with_vocab(ids)
+    outputs = torch.randn(20, WIDTH)
+    picked = short.pick(outputs, short.out_words(words))
+    assert set(picked.tolist()) <= set(ids)
+    assert torch.equal(picked, torch.tensor(ids)[(outputs @ words[ids].T).argmax(-1)])
+    assert draft.config.vocab == 0 and short.config.vocab == len(ids)
+
+
 def test_start_from_copies_qwen(model):
     thinker = model.thinker.model
     draft = Draft(CONFIG)
@@ -207,6 +265,29 @@ def test_training_lowers_the_loss(chunk_files, tmp_path, model, monkeypatch):
     assert trained.config.vocab == len(trained.vocab_ids) <= 64
     assert trained.config.base_model == "tiny" and trained.config.rope_theta == 1e6
     assert trained.config.middle == (2, 4, 6) and trained.config.memory_layer == 7
+
+
+def test_the_default_recipe_ends_with_a_token_list(chunk_files, tmp_path, model, monkeypatch):
+    """Trained on all tokens, then limited to those of the answers and the common ones."""
+    model = _loud(model)
+    monkeypatch.setattr(train_module, "load_model", lambda name, dtype: model)
+    monkeypatch.setattr(train_module, "load_vocabulary", lambda name: {"the": 1820, "();": 2129})
+    folder = tmp_path / "features"
+    pack(chunk_files, folder, shards=2, log=lambda line: None)
+    lines: list[str] = []
+    config = TrainConfig(epochs=1, guesses=2)
+    trained = train([folder], tmp_path / "out", "tiny", config, "cpu", lines.append)
+    answers = {
+        token
+        for where in find_shards([folder]).values()
+        for item in read_pack(*where)
+        for token in item["tokens"].tolist()
+    }
+    assert set(trained.vocab_ids.tolist()) == answers | {1820}
+    assert Draft.load(tmp_path / "out" / "epoch1").config.vocab == 0
+    stored = Draft.load(tmp_path / "out")
+    assert stored.config.vocab == len(answers | {1820}) and stored.config.carry == "post"
+    assert any("picks among" in line for line in lines)
 
 
 def test_training_continues_where_it_stopped(chunk_files, tmp_path, model, monkeypatch):

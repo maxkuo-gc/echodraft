@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +13,11 @@ import torch.nn.functional as F
 from safetensors.torch import load_file, save_file
 from torch import nn
 
+from qwen3_asr_draft.errors import InputError
+
 IGNORE = -100
 QWEN_VOCABULARY = 151_936  # rows of Qwen3-ASR's token embedding; the same for the 0.6B and the 1.7B model
+CARRIES = ("add", "post")
 
 Audio = list[tuple[torch.Tensor, torch.Tensor]]
 
@@ -38,6 +41,10 @@ class DraftConfig:
     memory_layer: The layer whose output the "deep" memory is, counted like `middle`. New models take 21 (the
         `features` option), the first ones 27 of 28, the input of the last layer. Every config.json says
         which, so this default only serves configs from before the field existed.
+    carry: Which state goes on to the next guess. "post" passes on the output of the last RMSNorm, the same
+        tensor the guess is scored with (post-norm, arXiv 2605.09992). "add" passes on the state before it,
+        which grows with every guess, so that guesses beyond the trained ones go wrong. New models use
+        "post"; the default serves configs from before the field existed.
     base_model: The Qwen3-ASR checkpoint it belongs to. It is useless with any other.
     """
 
@@ -54,7 +61,12 @@ class DraftConfig:
     rope_theta: float = 0.0
     memory: str = "aut"
     memory_layer: int = 27
+    carry: str = "add"
     base_model: str = ""
+
+    def __post_init__(self) -> None:
+        if self.carry not in CARRIES:
+            raise InputError(f"unknown carry {self.carry!r}: this draft model needs a newer qwen3-asr-draft")
 
 
 def public_name(model: str) -> str:
@@ -160,6 +172,18 @@ class Draft(nn.Module):
         self.to_draft.fill_(IGNORE)
         self.to_draft[self.vocab_ids] = torch.arange(len(ids), device=self.to_draft.device)
 
+    def with_vocab(self, ids: Sequence[int]) -> Draft:
+        """The same draft model, trained on all tokens, that picks only among `ids` from now on.
+
+        Scoring fewer tokens makes a guess cheaper. A token outside the list is never guessed, but Qwen can
+        still choose it."""
+        assert not self.config.vocab, "this draft model already has a token list"
+        draft = Draft(replace(self.config, vocab=len(ids)))
+        draft.load_state_dict(self.state_dict(), strict=False)
+        draft = draft.to(self.fuse.weight.device, self.fuse.weight.dtype)
+        draft.set_vocab(ids)
+        return draft.train(self.training)
+
     def out_words(self, words: torch.Tensor) -> torch.Tensor:
         """The rows of Qwen's token embedding the draft model picks from."""
         return words.index_select(0, self.vocab_ids) if self.config.vocab else words
@@ -230,6 +254,7 @@ class Draft(nn.Module):
                 state, previous[..., step], audio, mask, words, None if pos is None else pos + step
             )
             outputs.append(self.out(state))
+            state = outputs[-1] if self.config.carry == "post" else state
         return outputs
 
     @torch.inference_mode()
@@ -259,7 +284,9 @@ class Draft(nn.Module):
         for step in range(k):
             at = None if pos is None else (pos + step)[:, None]
             state = self.step(state, token[:, None], audio, None, words, at)
-            token = self.pick(self.out(state)[:, 0], out_words)
+            normed = self.out(state)
+            token = self.pick(normed[:, 0], out_words)
+            state = normed if self.config.carry == "post" else state
             guesses.append(token)
         return torch.stack(guesses, dim=1)
 
@@ -294,15 +321,23 @@ class Draft(nn.Module):
             self.we.weight.copy_(torch.eye(self.config.width))
 
     def save(self, folder: Path) -> None:
-        """Write model.safetensors in float16 (the token list stays as it is) and config.json."""
+        """Write model.safetensors in float16 (the token list stays as it is) and config.json.
+
+        With carry "post" the last RMSNorm is stored as `post_norm.weight`: a version of this package that
+        does not know `carry` then stops with a missing weight instead of decoding with the wrong state."""
         folder.mkdir(parents=True, exist_ok=True)
         weights = {
-            name: (tensor.half() if tensor.is_floating_point() else tensor).cpu().contiguous()
+            self._stored_name(name): (tensor.half() if tensor.is_floating_point() else tensor)
+            .cpu()
+            .contiguous()
             for name, tensor in self.state_dict().items()
         }
         save_file(weights, folder / "model.safetensors", metadata={"format": "pt"})
         content = {"model_type": "qwen3-asr-draft", **asdict(self.config), "dtype": "float16"}
         (folder / "config.json").write_text(json.dumps(content, indent=2) + "\n")
+
+    def _stored_name(self, name: str) -> str:
+        return "post_norm.weight" if name == "out.weight" and self.config.carry == "post" else name
 
     @classmethod
     def load(cls, folder: str | Path, device: str = "cpu", dtype: torch.dtype = torch.float32) -> Draft:
@@ -312,6 +347,8 @@ class Draft(nn.Module):
         known["middle"] = tuple(known["middle"])
         draft = cls(DraftConfig(**known))
         weights = load_file(folder / "model.safetensors")
+        if "post_norm.weight" in weights:
+            weights["out.weight"] = weights.pop("post_norm.weight")
         draft.load_state_dict(weights)
         if draft.config.vocab:
             draft.set_vocab(weights["vocab_ids"])

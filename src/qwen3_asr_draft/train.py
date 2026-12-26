@@ -28,6 +28,7 @@ from qwen3_asr_draft.evaluate import report
 from qwen3_asr_draft.model import IGNORE, Draft, DraftConfig, public_name
 from qwen3_asr_draft.qwen import load_model, middle_layers
 from qwen3_asr_draft.teacher import claim, common_layer
+from qwen3_asr_draft.vocabulary import load_vocabulary, scored_tokens
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,11 @@ class TrainConfig:
         guesses: Tokens to guess in a row. Train more than you will use; the first guesses do not suffer.
         decay: The loss of each further guess counts this much of the one before.
         blocks: Blocks of the draft model, each started from one of Qwen's last decoder layers.
-        vocab: The draft model picks among this many of the most frequent tokens of the answers. 0 for all.
+        vocab: Train on this many of the most frequent tokens of the answers only. 0 for all of Qwen's tokens.
+        score_vocab: With `vocab` 0, let the finished draft model pick only among the tokens of
+            `vocabulary.scored_tokens`: those of the training answers, Chinese characters and English words.
+            Fewer rows to score make a guess cheaper, and hardly any token Qwen writes is missing.
+        carry: Which state goes on to the next guess (see `DraftConfig.carry`).
         rope: Rotate queries and audio keys by their positions in Qwen's sequence, as Qwen does.
         memory: "deep" lets the blocks attend to Qwen's hidden states at the audio positions, "aut" to the
             output of the audio encoder.
@@ -58,7 +63,9 @@ class TrainConfig:
     guesses: int = 5
     decay: float = 0.9
     blocks: int = 1
-    vocab: int = 32768
+    vocab: int = 0
+    score_vocab: bool = True
+    carry: str = "post"
     rope: bool = True
     memory: str = "deep"
     seed: int = 0
@@ -97,6 +104,7 @@ def new_draft(
             rope_theta=float(text.rope_theta) if config.rope else 0.0,
             memory=config.memory,
             memory_layer=common_layer(features, len(layers)),
+            carry=config.carry,
             base_model=public_name(base_model),
         )
     )
@@ -254,6 +262,12 @@ def train(
         epoch, done = epoch + 1, 0
         save(epoch, done, step)
     draft.eval()
+    if config.score_vocab and not config.vocab:
+        ids = scored_tokens(load_vocabulary(base_model), most_frequent_tokens(where, None))
+        draft = draft.with_vocab(ids)
+        log(f"the finished draft model picks among {len(ids)} tokens")
+        if named:
+            log(report(draft, words, named))
     draft.save(out)
     log(f"done: {out}")
     return draft
