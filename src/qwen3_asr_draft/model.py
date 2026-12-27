@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 import json
+from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file, save_file
 from torch import nn
 
+from qwen3_asr_draft.data import Batch, Item, load_batch
 from qwen3_asr_draft.errors import InputError
+from qwen3_asr_draft.qwen import IGNORE
 
-IGNORE = -100
 QWEN_VOCABULARY = 151_936  # rows of Qwen3-ASR's token embedding; the same for the 0.6B and the 1.7B model
 CARRIES = ("add", "post")
 
@@ -72,6 +74,16 @@ class DraftConfig:
 def public_name(model: str) -> str:
     """What to call a model in files that may be published: never the path of a local folder."""
     return Path(model).resolve().name if Path(model).is_dir() else model
+
+
+def read_config(folder: str | Path) -> dict[str, Any]:
+    content: dict[str, Any] = json.loads((Path(folder) / "config.json").read_text())
+    return content
+
+
+def is_eagle3(folder: str | Path) -> bool:
+    content = read_config(folder)
+    return content.get("model_type") == "qwen3-asr-eagle3" or content.get("arch") == "eagle3"
 
 
 def rope(x: torch.Tensor, pos: torch.Tensor, theta: float) -> torch.Tensor:
@@ -146,22 +158,26 @@ class Block(nn.Module):
         return out
 
 
-class Draft(nn.Module):
-    """Guess the next tokens one after the other. The attribute names are the names in the weight file."""
+class DraftModel(nn.Module, ABC):
+    """What training and evaluation need from a draft model of either design."""
 
-    def __init__(self, config: DraftConfig) -> None:
-        super().__init__()
-        self.config = config
-        self.fuse = nn.Linear((1 + len(config.middle)) * config.width, config.width, bias=False)
-        self.blocks = nn.ModuleList(Block(config) for _ in range(config.blocks))
-        self.we = nn.Linear(config.width, config.width, bias=False)
-        self.out = nn.RMSNorm(config.width, eps=config.eps)
-        self.vocab_ids: torch.Tensor
-        self.to_draft: torch.Tensor
-        if config.vocab:
+    config: Any  # has `guesses` and `vocab`
+    vocab_ids: torch.Tensor
+    to_draft: torch.Tensor
+
+    @abstractmethod
+    def batch(self, items: Sequence[Item]) -> Any:
+        """Pad chunks read from the shards into a batch with `targets` and `to`."""
+
+    @abstractmethod
+    def predict(self, batch: Any, words: torch.Tensor) -> list[torch.Tensor]:
+        """The training pass: one output (batch, positions, width) per guess."""
+
+    def _add_token_list(self) -> None:
+        if self.config.vocab:
             # Scoring 151,936 tokens is most of the cost of a guess, and a transcript uses a fraction of them.
             # A token outside the list is never guessed: Qwen still decides every token.
-            self.register_buffer("vocab_ids", torch.zeros(config.vocab, dtype=torch.long))
+            self.register_buffer("vocab_ids", torch.zeros(self.config.vocab, dtype=torch.long))
             self.register_buffer(
                 "to_draft", torch.full((QWEN_VOCABULARY,), IGNORE, dtype=torch.long), persistent=False
             )
@@ -172,15 +188,16 @@ class Draft(nn.Module):
         self.to_draft.fill_(IGNORE)
         self.to_draft[self.vocab_ids] = torch.arange(len(ids), device=self.to_draft.device)
 
-    def with_vocab(self, ids: Sequence[int]) -> Draft:
+    def with_vocab(self, ids: Sequence[int]) -> Self:
         """The same draft model, trained on all tokens, that picks only among `ids` from now on.
 
         Scoring fewer tokens makes a guess cheaper. A token outside the list is never guessed, but Qwen can
         still choose it."""
         assert not self.config.vocab, "this draft model already has a token list"
-        draft = Draft(replace(self.config, vocab=len(ids)))
+        draft = type(self)(replace(self.config, vocab=len(ids)))
         draft.load_state_dict(self.state_dict(), strict=False)
-        draft = draft.to(self.fuse.weight.device, self.fuse.weight.dtype)
+        weight = next(self.parameters())
+        draft = draft.to(weight.device, weight.dtype)
         draft.set_vocab(ids)
         return draft.train(self.training)
 
@@ -192,6 +209,33 @@ class Draft(nn.Module):
         """Token ids from the outputs of the draft model."""
         best = (outputs @ out_words.T).argmax(-1)
         return self.vocab_ids[best] if self.config.vocab else best
+
+
+class Draft(DraftModel):
+    """Guess the next tokens one after the other. The attribute names are the names in the weight file."""
+
+    def __init__(self, config: DraftConfig) -> None:
+        super().__init__()
+        self.config = config
+        self.fuse = nn.Linear((1 + len(config.middle)) * config.width, config.width, bias=False)
+        self.blocks = nn.ModuleList(Block(config) for _ in range(config.blocks))
+        self.we = nn.Linear(config.width, config.width, bias=False)
+        self.out = nn.RMSNorm(config.width, eps=config.eps)
+        self._add_token_list()
+
+    def batch(self, items: Sequence[Item]) -> Batch:
+        return load_batch(items, self.config.guesses, self.config.memory)
+
+    def predict(self, batch: Batch, words: torch.Tensor) -> list[torch.Tensor]:
+        outputs: list[torch.Tensor] = self(
+            self.join(batch.states),
+            batch.previous,
+            self.encode_audio(batch.audio, batch.audio_pos),
+            batch.audio_mask,
+            words,
+            batch.first_pos,
+        )
+        return outputs
 
     def encode_audio(self, memory: torch.Tensor, pos: torch.Tensor | None = None) -> Audio:
         """Call once per chunk.
@@ -342,7 +386,9 @@ class Draft(nn.Module):
     @classmethod
     def load(cls, folder: str | Path, device: str = "cpu", dtype: torch.dtype = torch.float32) -> Draft:
         folder = Path(folder)
-        content = json.loads((folder / "config.json").read_text())
+        if is_eagle3(folder):
+            raise InputError(f"{folder} holds an EAGLE-3 draft model and not an EchoDraft one")
+        content = read_config(folder)
         known = {name: content[name] for name in DraftConfig.__dataclass_fields__ if name in content}
         known["middle"] = tuple(known["middle"])
         draft = cls(DraftConfig(**known))

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "qwen3-asr-draft"
-version = "0.2.0"
+version = "0.3.0"
 description = "Train a small draft model that makes a Qwen3-ASR model decode faster through speculative decoding"
 readme = "README.md"
 license = "Apache-2.0"

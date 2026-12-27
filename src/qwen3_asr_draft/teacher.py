@@ -17,6 +17,7 @@ import torch
 from safetensors.torch import save_file
 
 from qwen3_asr_draft.audio import Chunk
+from qwen3_asr_draft.data import claim_design
 from qwen3_asr_draft.errors import InputError
 from qwen3_asr_draft.model import public_name
 from qwen3_asr_draft.qwen import (
@@ -28,6 +29,7 @@ from qwen3_asr_draft.qwen import (
     PAD,
     PROMPT,
     Decoder,
+    eagle3_layers,
     load_model,
     load_processor,
     middle_layers,
@@ -127,7 +129,13 @@ class Teacher:
 
     @torch.inference_mode()
     def features(
-        self, labels: Path, out: Path, rows: int = 8, log: Log = print, memory_layer: int = MEMORY_LAYER
+        self,
+        labels: Path,
+        out: Path,
+        rows: int = 8,
+        log: Log = print,
+        memory_layer: int = MEMORY_LAYER,
+        design: str = "echodraft",
     ) -> None:
         """Store, for each chunk, what the draft model sees. One file per chunk in `out`.
 
@@ -138,11 +146,19 @@ class Teacher:
         tokens: the answer and the end token;
         deep: Qwen's hidden states at the audio positions, the output of layer `memory_layer`. That layer
             is written to `memory-layer.txt` in `out`, and a folder keeps one layer only.
+
+        With design "eagle3" the file holds instead, for the whole sequence of prompt, audio and answer,
+        aux: (positions, 3, width), Qwen's hidden states at `qwen.eagle3_layers`;
+        ids: (positions,), the token ids;
+        besides `audio` and `tokens`. `memory_layer` is not used.
         """
-        check_memory_layer(memory_layer, self.num_layers)
+        if design == "echodraft":
+            check_memory_layer(memory_layer, self.num_layers)
         claim(labels, self.name)
         claim(out, self.name)
-        claim_layer(out, memory_layer, self.num_layers)
+        claim_design(out, design)
+        if design == "echodraft":
+            claim_layer(out, memory_layer, self.num_layers)
         out.mkdir(parents=True, exist_ok=True)
         chunks = read_labels(labels / LABELS)
         todo = sorted(
@@ -154,14 +170,16 @@ class Teacher:
         begin = time.monotonic()
         for first in range(0, len(todo), rows):
             part = todo[first : first + rows]
-            right, count = self._store(part, out, memory_layer)
+            right, count = self._store(part, out, memory_layer, design)
             agree, total = agree + right, total + count
             log(
                 f"{first + len(part)} of {len(todo)} chunks, {time.monotonic() - begin:.0f} s, "
                 f"the same token as in the label: {agree / max(1, total):.4f}"
             )
 
-    def _store(self, part: Sequence[dict[str, Any]], out: Path, memory_layer: int) -> tuple[int, int]:
+    def _store(
+        self, part: Sequence[dict[str, Any]], out: Path, memory_layer: int, design: str
+    ) -> tuple[int, int]:
         wavs = [Chunk(**{k: item[k] for k in Chunk.__dataclass_fields__}).read() for item in part]
         batch = self.inputs(wavs)
         prompts = [
@@ -187,7 +205,6 @@ class Teacher:
         # hidden[i] is the output of the i-th layer (hidden[0] the embedding), hidden[-1] has been through
         # the final norm. The middle layers and the memory layer are counted the same way.
         states = torch.stack([hidden[-1], *(hidden[i] for i in self.middle)], dim=2)
-        deep = hidden[memory_layer]
         counts = [p.count(AUDIO) for p in prompts]
         audio_rows = torch.split(audio, counts)
         words = self.decoder.embedding.float()
@@ -201,13 +218,17 @@ class Teacher:
             first = prompts[row].index(AUDIO)
             target = chunk_file(out, item["id"])
             partial = target.with_suffix(".partial")
+            stored = {"audio": audio_rows[row].half().cpu().contiguous(), "tokens": tokens}
+            if design == "eagle3":
+                layers = [hidden[i][row, : len(sequences[row])] for i in eagle3_layers(self.num_layers)]
+                stored["aux"] = torch.stack(layers, dim=1).half().cpu().contiguous()
+                stored["ids"] = torch.tensor(sequences[row])
+            else:
+                stored["states"] = kept.half().cpu().contiguous()
+                deep = hidden[memory_layer][row, first : first + counts[row]]
+                stored["deep"] = deep.half().cpu().contiguous()
             save_file(
-                {
-                    "audio": audio_rows[row].half().cpu().contiguous(),
-                    "states": kept.half().cpu().contiguous(),
-                    "tokens": tokens,
-                    "deep": deep[row, first : first + counts[row]].half().cpu().contiguous(),
-                },
+                stored,
                 partial,
                 metadata={"corpus": item["corpus"], "recording": item["group"]},
             )

@@ -22,12 +22,14 @@ import torch
 from safetensors import safe_open
 from safetensors.numpy import load_file
 
-from qwen3_asr_draft.model import IGNORE
-from qwen3_asr_draft.qwen import MIDDLE_COUNT, SUFFIX
+from qwen3_asr_draft.errors import InputError
+from qwen3_asr_draft.qwen import AUDIO, EOS, IGNORE, MIDDLE_COUNT, SUFFIX
 
 HELD_OUT_CHUNKS = 400
-PARTS = ("audio", "states", "tokens", "deep")
-_SUFFIXES = {"audio": "f16", "states": "f16", "tokens": "i64", "deep": "f16"}
+DESIGNS = ("echodraft", "eagle3")
+DESIGN_NOTE = "design.txt"
+PARTS = {"echodraft": ("audio", "states", "tokens", "deep"), "eagle3": ("audio", "aux", "tokens", "ids")}
+_SUFFIXES = {"audio": "f16", "states": "f16", "tokens": "i64", "deep": "f16", "aux": "f16", "ids": "i64"}
 
 Item = dict[str, Any]
 
@@ -86,7 +88,100 @@ def load_batch(items: Sequence[Item], k: int, memory: str = "aut") -> Batch:
     return Batch(audio, audio_mask, states, previous, targets, audio_pos, first_pos)
 
 
-def pack(source: Path, target: Path, shards: int = 64, log: Callable[[str], None] = print) -> None:
+@dataclass
+class Eagle3Batch:
+    """A position is an index into Qwen's sequence: prompt, audio and answer."""
+
+    aux: (
+        torch.Tensor
+    )  # (batch, positions, 3, width), Qwen's hidden states at the layers the draft model reads
+    audio: torch.Tensor  # (audio positions of all chunks, width), what Qwen reads in place of <|audio_pad|>
+    next_ids: torch.Tensor  # (batch, positions): the token after each position
+    next_audio: torch.Tensor  # (batch, positions) bool: that token is audio, so `audio` stands in for it
+    win: torch.Tensor  # (batch, answer positions): the position that chose each answer token
+    mask: torch.Tensor  # (batch, 1, answer positions, positions): keys up to the window position
+    step_ids: torch.Tensor  # (batch, answer positions, k): the true token read at each guess
+    targets: torch.Tensor  # (batch, answer positions, k): the token to predict, IGNORE past the end
+    aux_audio: torch.Tensor  # (batch, positions) bool: an audio position
+
+    def to(self, device: str) -> Eagle3Batch:
+        moved = {name: value.to(device, non_blocking=True) for name, value in vars(self).items()}
+        return Eagle3Batch(**moved)
+
+
+def load_eagle3_batch(items: Sequence[Item], k: int) -> Eagle3Batch:
+    """Pad chunks. Answer token i is chosen at position answer_start - 1 + i; from there guess j reads token
+    i + j and has to predict token i + 1 + j.
+
+    Args:
+        items: dicts with aux (positions, 3, width), audio (audio positions, width), ids (positions,),
+            tokens (answer and end token,), first_audio and answer_start.
+    """
+    batch = len(items)
+    longest = max(len(x["ids"]) for x in items)
+    answer = max(len(x["tokens"]) for x in items)
+    n_aux, width = items[0]["aux"].shape[1:]
+    aux = torch.zeros(batch, longest, n_aux, width, dtype=torch.float16)
+    next_ids = torch.zeros(batch, longest, dtype=torch.long)
+    next_audio = torch.zeros(batch, longest, dtype=torch.bool)
+    aux_audio = torch.zeros(batch, longest, dtype=torch.bool)
+    win = torch.zeros(batch, answer, dtype=torch.long)
+    mask = torch.zeros(batch, 1, answer, longest, dtype=torch.bool)
+    step_ids = torch.zeros(batch, answer, k, dtype=torch.long)
+    targets = torch.full((batch, answer, k), IGNORE, dtype=torch.long)
+    for row, item in enumerate(items):
+        n, tokens, first = len(item["ids"]), item["tokens"], item["first_audio"]
+        count, n_audio = len(tokens), len(item["audio"])
+        aux[row, :n] = item["aux"]
+        next_ids[row, :n] = torch.cat([item["ids"], torch.tensor([EOS])])[1:]
+        next_audio[row, first - 1 : first - 1 + n_audio] = True
+        aux_audio[row, first : first + n_audio] = True
+        win[row, :count] = item["answer_start"] - 1 + torch.arange(count)
+        mask[row, 0, :count] = torch.arange(longest)[None] <= win[row, :count, None]
+        mask[row, 0, count:, 0] = True  # padding rows have to attend somewhere; they have no target
+        for j in range(k):
+            step_ids[row, : max(0, count - j), j] = tokens[j:]
+            targets[row, : max(0, count - 1 - j), j] = tokens[1 + j :]
+    audio = torch.cat([x["audio"] for x in items])
+    return Eagle3Batch(aux, audio, next_ids, next_audio, win, mask, step_ids, targets, aux_audio)
+
+
+def read_design(folder: Path) -> str | None:
+    """Which design the files of a features folder are for. Folders without a note hold EchoDraft features.
+    None for a folder with nothing in it."""
+    note = folder / DESIGN_NOTE
+    if note.exists():
+        return note.read_text().strip()
+    # `chunks/` is all there is when `features` was interrupted before packing.
+    if any(any(folder.glob(p)) for p in ("*.safetensors", "chunks/*.safetensors", "*.index.json")):
+        return "echodraft"
+    return None
+
+
+def claim_design(folder: Path, design: str) -> None:
+    """Note which design the files of a folder are for, and refuse to mix two."""
+    if (known := read_design(folder)) is not None and known != design:
+        raise InputError(f"{folder} holds {known} features and not {design} ones; use another folder")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / DESIGN_NOTE).write_text(design + "\n")
+
+
+def common_design(folders: Sequence[Path]) -> str:
+    """The design of the features folders, which has to be the same in all of them."""
+    designs = {folder: read_design(folder) or "echodraft" for folder in folders}
+    if len(set(designs.values())) > 1:
+        listed = ", ".join(f"{folder}: {design}" for folder, design in designs.items())
+        raise InputError(f"the features folders are for different designs ({listed})")
+    return next(iter(designs.values()), "echodraft")
+
+
+def pack(
+    source: Path,
+    target: Path,
+    shards: int = 64,
+    log: Callable[[str], None] = print,
+    design: str = "echodraft",
+) -> None:
     """Stream the chunk files of `source` into shards in `target`.
 
     The last recording of every corpus that has more than one is held out, up to 400 chunks of it, and
@@ -111,7 +206,8 @@ def pack(source: Path, target: Path, shards: int = 64, log: Callable[[str], None
                 corpus_of[name] = corpus
     if not where:
         return
-    target.mkdir(parents=True, exist_ok=True)
+    claim_design(target, design)
+    parts = PARTS[design]
     for old in [*target.glob("shard*"), *target.glob("held.*")]:
         old.unlink()
     index: dict[str, list[list[Any]]] = defaultdict(list)
@@ -119,15 +215,18 @@ def pack(source: Path, target: Path, shards: int = 64, log: Callable[[str], None
         outs = {
             shard: [
                 stack.enter_context((target / f"{shard}.{part}.{_SUFFIXES[part]}").open("wb"))
-                for part in PARTS
+                for part in parts
             ]
             for shard in {*where.values()}
         }
         for number, name in enumerate(sorted(where), start=1):
             item = load_file(str(source / f"{name}.safetensors"))
-            for file, part in zip(outs[where[name]], PARTS, strict=True):
+            for file, part in zip(outs[where[name]], parts, strict=True):
                 file.write(item[part].tobytes())
-            index[where[name]].append([corpus_of[name], len(item["audio"]), len(item["tokens"])])
+            entry = [corpus_of[name], len(item["audio"]), len(item["tokens"])]
+            if design == "eagle3":
+                entry.append(len(item["ids"]))  # the whole sequence: prompt, audio and answer
+            index[where[name]].append(entry)
             if number % 5000 == 0:
                 log(f"packed {number} of {len(where)} chunks")
     for shard, entries in index.items():
@@ -141,7 +240,10 @@ def read_pack(folder: Path, name: str, layers: int = 1 + MIDDLE_COUNT) -> list[I
     """One shard as a list of items, each with its corpus.
 
     The width (1,024 for the 0.6B model, 2,048 for the 1.7B) follows from the size of the audio file.
+    `layers` is for EchoDraft features only.
     """
+    if read_design(folder) == "eagle3":
+        return _read_eagle3_pack(folder, name)
     index = json.loads((folder / f"{name}.index.json").read_text())
     width = (folder / f"{name}.audio.f16").stat().st_size // 2 // max(1, sum(n for _, n, _ in index))
 
@@ -168,6 +270,39 @@ def read_pack(folder: Path, name: str, layers: int = 1 + MIDDLE_COUNT) -> list[I
     return items
 
 
+def _read_eagle3_pack(folder: Path, name: str) -> list[Item]:
+    index = json.loads((folder / f"{name}.index.json").read_text())
+    width = (folder / f"{name}.audio.f16").stat().st_size // 2 // max(1, sum(e[1] for e in index))
+
+    def array(part: str, dtype: Any) -> np.ndarray[Any, Any]:
+        return np.fromfile(folder / f"{name}.{part}.{_SUFFIXES[part]}", dtype=dtype)
+
+    positions = max(1, sum(e[3] for e in index))
+    audio = torch.from_numpy(array("audio", np.float16)).view(-1, width)
+    aux = torch.from_numpy(array("aux", np.float16))
+    aux = aux.view(-1, aux.numel() // (positions * width), width)
+    ids = torch.from_numpy(array("ids", np.int64))
+    tokens = torch.from_numpy(array("tokens", np.int64))
+    items: list[Item] = []
+    a = t = p = 0
+    for corpus, n_audio, n_tokens, n_positions in index:
+        sequence = ids[p : p + n_positions]
+        first_audio = int((sequence == AUDIO).nonzero()[0])
+        items.append(
+            {
+                "audio": audio[a : a + n_audio],
+                "aux": aux[p : p + n_positions],
+                "ids": sequence,
+                "tokens": tokens[t : t + n_tokens],
+                "first_audio": first_audio,
+                "answer_start": first_audio + n_audio + SUFFIX,
+                "corpus": corpus,
+            }
+        )
+        a, t, p = a + n_audio, t + n_tokens, p + n_positions
+    return items
+
+
 def by_corpus(items: Sequence[Item], prefix: str = "") -> dict[str, list[Item]]:
     named: dict[str, list[Item]] = defaultdict(list)
     for item in items:
@@ -188,7 +323,7 @@ def find_shards(folders: Sequence[Path]) -> dict[str, tuple[Path, str]]:
 def shard_lengths(where: dict[str, tuple[Path, str]]) -> dict[str, list[int]]:
     """The number of tokens of every chunk of every shard, which is all a batch plan needs."""
     return {
-        shard: [n for _, _, n in json.loads((folder / f"{name}.index.json").read_text())]
+        shard: [entry[2] for entry in json.loads((folder / f"{name}.index.json").read_text())]
         for shard, (folder, name) in where.items()
     }
 

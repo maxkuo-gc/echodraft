@@ -24,6 +24,7 @@ PAD = 151_643  # <|endoftext|>
 EOS = 151_645  # <|im_end|>
 ENDS = frozenset({PAD, EOS})
 MAX_NEW_TOKENS = 256
+IGNORE = -100  # a target that is not trained on or counted
 MIDDLE_COUNT = 3  # layers the draft model reads besides the last one
 MEMORY_LAYER = 21  # the layer whose output at the audio positions is the draft model's "deep" memory
 
@@ -32,6 +33,12 @@ def middle_layers(num_layers: int, count: int = MIDDLE_COUNT) -> tuple[int, ...]
     """Spread `count` layers over the decoder: 7, 14 and 21 of 28. A layer counts as the layers before it."""
     step = num_layers // (count + 1)
     return tuple(step * (i + 1) for i in range(count)) if step else ()
+
+
+def eagle3_layers(num_layers: int) -> tuple[int, ...]:
+    """The layers an EAGLE-3 draft model reads: 2, 14 and 25 of 28, the outputs of the second, the middle and
+    the fourth last layer."""
+    return (2, num_layers // 2, num_layers - 3)
 
 
 @dataclass

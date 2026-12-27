@@ -47,7 +47,7 @@ The added audio helped mostly where it matched: Common Voice 19 test shares the 
 | `--epochs` | 10 | The learning rate warms up for at most 200 steps, then follows a cosine down to 5%. |
 | `--blocks` | 1 | Blocks of the draft model. Each starts as a copy of one of Qwen's last decoder layers. |
 | `--carry` | `post` | The state passed on to the next guess: after the last RMSNorm (`post`) or before it (`add`, the previous recipe). |
-| `--vocab` | 0 | Train on this many of the most frequent tokens of the transcripts only. 0 for all 151,936. All of them need more GPU memory: 0.6B fits in 8 GB, and we trained 1.7B on a 16 GB card. |
+| `--vocab` | 0 | Train on this many of the most frequent tokens of the transcripts only. 0 for all 151,936. The scores are computed again for the backward pass instead of being stored, so that both sizes fit in 8 GB of GPU memory. |
 | `--no-score-vocab` | off | By default the finished draft model picks only among the tokens of the transcripts, Chinese characters, English words in lower, title or upper case, digits, spaces and pieces of characters (about 95,000 with our data). The models saved after each epoch keep all tokens. |
 | `--no-rope` | rope on | Without it, the blocks do not know where the audio and the token are. |
 | `--memory` | `deep` | What the blocks attend to: Qwen's hidden state at the audio positions after the layer chosen in `features` (`deep`), or the output of the audio encoder (`aut`). |
@@ -58,6 +58,20 @@ The added audio helped mostly where it matched: Common Voice 19 test shares the 
 Chunks of similar length go in one batch, and a batch is read from two shards at a time. The batches of an epoch depend only on the seed and the epoch, which is what makes continuing possible. After every epoch the draft model is saved as `epoch1`, `epoch2` and so on next to the final one, and the held-out audio is evaluated.
 
 The optimizer is AdamW with betas 0.9 and 0.98, weight decay 0.01 and a learning rate of 3e-4. The loss is the cross entropy of every guess, and each further guess counts 0.9 times the one before.
+
+## EAGLE-3 baseline
+
+An EAGLE-3 draft model to compare EchoDraft with, our own implementation of [arXiv 2503.01840](https://arxiv.org/abs/2503.01840) with the post-norm of [arXiv 2605.09992](https://arxiv.org/abs/2605.09992). It reads Qwen's states after layers 2, 14 and 25 at every position of the prompt, the audio and the answer, and runs one decoder layer with causal self-attention, starting from random weights.
+
+`features --design eagle3` stores those states; use another folder than for EchoDraft. They take more disk space (estimated at 4 MB per chunk of 30 seconds for the 0.6B model and 8 MB for the 1.7B, per copy), and `train` holds two shards in memory, so give `--shards 128` or more for large data. `train` sees from the folder which design it is. The batches, the optimizer, the loss, resuming and the token list at the end are those of EchoDraft; `--blocks`, `--no-rope` and `--memory` do not apply.
+
+| Option of `train` | Default | |
+|---|---|---|
+| `--fc-norm` | `learned` | The RMSNorm of each layer's states before they are combined: with a learned weight, without one (`rms`) or `none`. |
+| `--carry` | `post` | Post-norm, as for EchoDraft; `add` is EAGLE-3 without it. |
+| `--audio-aux` | `keep` | `zero` hides the states of Qwen's layers at the audio positions, as a control. It cannot be exported. |
+
+`export-vllm --draft my-eagle3 --model $MODEL --out folder` writes `config.json` and `model.safetensors` for vLLM's `LlamaForCausalLMEagle3`, with the output matrix taken from the Qwen3-ASR model. Post-norm becomes `norm_output`, so your vLLM has to know that setting. The export was checked for names and shapes against vLLM's model code, not by running it in vLLM.
 
 ## What we learned
 

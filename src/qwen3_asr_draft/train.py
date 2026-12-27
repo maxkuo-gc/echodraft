@@ -4,31 +4,39 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 import torch
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from qwen3_asr_draft.data import (
-    Batch,
+    common_design,
     epoch_plan,
     find_shards,
     held_out,
-    load_batch,
     most_frequent_tokens,
     read_pack,
     shard_lengths,
 )
+from qwen3_asr_draft.eagle3 import Eagle3, Eagle3Config
 from qwen3_asr_draft.errors import InputError
 from qwen3_asr_draft.evaluate import report
-from qwen3_asr_draft.model import IGNORE, Draft, DraftConfig, public_name
-from qwen3_asr_draft.qwen import load_model, middle_layers
+from qwen3_asr_draft.model import Draft, DraftConfig, DraftModel, public_name
+from qwen3_asr_draft.qwen import IGNORE, eagle3_layers, load_model, middle_layers
 from qwen3_asr_draft.teacher import claim, common_layer
 from qwen3_asr_draft.vocabulary import load_vocabulary, scored_tokens
+
+# Batches built ahead of the training step; an EAGLE-3 batch holds three layers of states at every position.
+AHEAD = 8
+_ECHODRAFT_ONLY = ("blocks", "rope", "memory")
+_EAGLE3_ONLY = ("fc_norm", "audio_aux")
 
 
 @dataclass(frozen=True)
@@ -53,6 +61,11 @@ class TrainConfig:
             output of the audio encoder.
         save_every: Steps between two saves of the full state, which a restart continues from.
         stop_after: Stop after this many steps, to try the restart.
+        design: "echodraft" or "eagle3". None takes it from the features folders.
+        fc_norm: EAGLE-3 only, see `Eagle3Config.fc_norm`.
+        audio_aux: EAGLE-3 only, see `Eagle3Config.audio_aux`.
+
+    `blocks`, `rope` and `memory` are EchoDraft only.
     """
 
     epochs: int = 10
@@ -72,6 +85,9 @@ class TrainConfig:
     log_every: int = 200
     save_every: int = 1000
     stop_after: int | None = None
+    design: str | None = None
+    fc_norm: str = "learned"
+    audio_aux: str = "keep"
 
 
 def new_draft(
@@ -112,18 +128,51 @@ def new_draft(
     return draft, words
 
 
+def new_eagle3(
+    base_model: str, config: TrainConfig, vocab_ids: Sequence[int] | None
+) -> tuple[Eagle3, torch.Tensor]:
+    """An EAGLE-3 draft model with random weights and the sizes of Qwen, and Qwen's token embedding."""
+    model = load_model(base_model, torch.float32)
+    text = model.config.thinker_config.text_config
+    thinker = model.thinker.model
+    layers = thinker.layers
+    attention = layers[0].self_attn
+    words = thinker.embed_tokens.weight.detach().clone()
+    draft = Eagle3(
+        Eagle3Config(
+            width=words.shape[1],
+            heads=attention.q_proj.out_features // attention.head_dim,
+            kv_heads=attention.k_proj.out_features // attention.head_dim,
+            head_dim=attention.head_dim,
+            hidden=layers[0].mlp.gate_proj.out_features,
+            aux=eagle3_layers(len(layers)),
+            guesses=config.guesses,
+            eps=float(text.rms_norm_eps),
+            vocab=len(vocab_ids) if vocab_ids else 0,
+            rope_theta=float(text.rope_theta),
+            init_std=float(getattr(text, "initializer_range", 0.02)),
+            audio_aux=config.audio_aux,
+            carry=config.carry,
+            fc_norm=config.fc_norm,
+            base_model=public_name(base_model),
+        )
+    )
+    return draft, words
+
+
+def _guess_loss(output: torch.Tensor, out_words: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+    return F.cross_entropy(output @ out_words.T, target)
+
+
 def loss_of(
-    draft: Draft, batch: Batch, words: torch.Tensor, decay: float = 0.9, out_words: torch.Tensor | None = None
+    draft: DraftModel,
+    batch: Any,
+    words: torch.Tensor,
+    decay: float = 0.9,
+    out_words: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """The cross entropy of every guess, the j-th one counting `decay` ** j as much as the first."""
-    outputs = draft(
-        draft.join(batch.states),
-        batch.previous,
-        draft.encode_audio(batch.audio, batch.audio_pos),
-        batch.audio_mask,
-        words,
-        batch.first_pos,
-    )
+    outputs = draft.predict(batch, words)
     out_words = draft.out_words(words) if out_words is None else out_words
     total = torch.zeros((), device=words.device)
     weights = [decay**step for step in range(len(outputs))]
@@ -135,8 +184,11 @@ def loss_of(
             target = torch.where(target == IGNORE, IGNORE, draft.to_draft[target.clamp(min=0)])
         wanted = target != IGNORE
         if wanted.any():
-            # bf16 logits: fp32 ones over the whole vocabulary overflow 8 GB
-            total = total + weight * F.cross_entropy(output[wanted] @ out_words.T, target[wanted])
+            # The scores of all guesses over the whole vocabulary do not fit in 8 GB together with the 1.7B
+            # model's draft, so they are computed again for the backward pass instead of being stored.
+            total = total + weight * checkpoint(
+                _guess_loss, output[wanted], out_words, target[wanted], use_reentrant=False
+            )
     return total / sum(weights)
 
 
@@ -147,7 +199,7 @@ def train(
     config: TrainConfig,
     device: str = "cuda",
     log: Callable[[str], None] = print,
-) -> Draft:
+) -> DraftModel:
     """Train and write the draft model to `out`.
 
     Evaluates after every epoch and writes `epoch1`, `epoch2` ... next to the final model. Batches are grouped
@@ -156,13 +208,20 @@ def train(
     When that file exists the run continues from it and skips the shards it has done.
 
     Args:
-        features: The folders `features` wrote. With several, their shards are mixed, so they have to hold
-            the same memory layer.
+        features: The folders `features` wrote. With several, their shards are mixed, so they have to be for
+            the same design and, for EchoDraft, hold the same memory layer.
     """
     torch.manual_seed(config.seed)
     out = Path(out)
     for folder in features:
         claim(folder, base_model)
+    design = common_design(features)
+    if config.design and config.design != design:
+        raise InputError(f"the features are for {design} and not for {config.design}")
+    config = replace(config, design=design)
+    foreign = _ECHODRAFT_ONLY if design == "eagle3" else _EAGLE3_ONLY
+    if changed := [name for name in foreign if getattr(config, name) != getattr(TrainConfig, name)]:
+        raise InputError(f"{', '.join(changed)} is not an option of {design}")
     where = find_shards(features)
     if not where:
         raise InputError(f"no shards in {', '.join(map(str, features))}; run `features` first")
@@ -179,7 +238,11 @@ def train(
     steps = sum(counts)
     named = held_out(features)
     vocab_ids = most_frequent_tokens(where, config.vocab) if config.vocab else None
-    draft, words = new_draft(base_model, config, vocab_ids, features)
+    draft: DraftModel
+    if design == "eagle3":
+        draft, words = new_eagle3(base_model, config, vocab_ids)
+    else:
+        draft, words = new_draft(base_model, config, vocab_ids, features)
     draft, words = draft.to(device), words.to(device)
     if vocab_ids:
         draft.set_vocab(vocab_ids)
@@ -195,7 +258,11 @@ def train(
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, rate)
     epoch, done, step = 1, 0, 0
     latest = out / "latest.pt"
-    settings = {k: v for k, v in asdict(config).items() if k not in ("log_every", "save_every", "stop_after")}
+    # Only the options of this design, so that a run saved before there were two can still be continued.
+    ignored = {"log_every", "save_every", "stop_after", *foreign}
+    if design == "echodraft":
+        ignored.add("design")
+    settings = {k: v for k, v in asdict(config).items() if k not in ignored}
     if latest.exists():
         state = torch.load(latest, map_location=device)
         if state["settings"] != settings:
@@ -233,7 +300,7 @@ def train(
     out_words = draft.out_words(words)
     begin, recent = time.monotonic(), list[float]()
     while epoch <= config.epochs:
-        for batch in _batches(where, shards, lengths, config, epoch, done):
+        for batch in _batches(where, shards, lengths, config, epoch, done, draft.batch):
             step, done = step + 1, done + 1
             with torch.autocast(torch.device(device).type, torch.bfloat16):
                 loss = loss_of(draft, batch.to(device), words, config.decay, out_words)
@@ -280,7 +347,8 @@ def _batches(
     config: TrainConfig,
     epoch: int,
     skip: int,
-) -> Iterator[Batch]:
+    make: Callable[[list[dict[str, Any]]], Any],
+) -> Iterator[Any]:
     """This epoch's batches after the first `skip`. Shards whose batches are all done are not read."""
     todo: list[tuple[list[str], list[list[int]]]] = []
     for pair, batches in epoch_plan(config.seed, epoch, shards, lengths, config.budget, config.max_chunks):
@@ -301,9 +369,8 @@ def _batches(
             if number + 1 < len(todo):
                 ahead = pool.submit(read, todo[number + 1][0])
             with ThreadPoolExecutor(2) as build:
-                yield from build.map(
-                    lambda group, items=items: load_batch(
-                        [items[i] for i in group], config.guesses, config.memory
-                    ),
-                    batches,
-                )
+                rest = (build.submit(make, [items[i] for i in group]) for group in batches)
+                pending = deque(islice(rest, AHEAD))
+                while pending:
+                    yield pending.popleft().result()
+                    pending.extend(islice(rest, 1))

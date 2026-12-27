@@ -64,6 +64,19 @@ qwen3-asr-draft try test.wav --model $MODEL --draft my-draft
 
 資料怎麼準備、每一步花多少時間和硬碟空間、`train` 有哪些選項，都寫在 [docs/training.md](docs/training.md)（英文）。
 
+## 對照組 EAGLE-3
+
+技術報告拿 EAGLE-3 草稿模型和 EchoDraft 比較，你也可以用同樣的步驟練一個。它是我們依論文描述（[EAGLE-3](https://arxiv.org/abs/2503.01840)，加上 [post-norm](https://arxiv.org/abs/2605.09992)）自己寫的，用途是當比較的基準：
+
+```bash
+qwen3-asr-draft features    --model $MODEL --labels labels --out eagle3-features --design eagle3
+qwen3-asr-draft train       --model $MODEL --features eagle3-features --out my-eagle3
+qwen3-asr-draft evaluate    --model $MODEL --features eagle3-features --draft my-eagle3
+qwen3-asr-draft export-vllm --model $MODEL --draft my-eagle3 --out my-eagle3-vllm
+```
+
+`try` 不能跑它：EAGLE-3 要在 vLLM 裡解碼。細節見[訓練說明（英文）](docs/training.md#eagle-3-baseline)。
+
 ## 運作方式
 
 Qwen3-ASR 每確定一個 token，草稿模型會拿到幾樣東西：Qwen 在那個位置的最後狀態、28 層裡第 7、14、21 層之後的狀態、那個 token，以及 Qwen 第 21 層在聲音位置的輸出。它用一個小區塊猜出下一個 token，再把猜的結果放回去猜下一個。區塊的做法跟 Qwen 的解碼層一樣，只是沒有自注意力，它的注意力只看聲音，所以不用存快取。查詢和聲音的鍵會依照它們在 Qwen 序列裡的位置旋轉，跟 Qwen 做的一樣。區塊一開始是 Qwen 最後一層解碼層的複本。從一次猜測傳到下一次的狀態，會先經過一次正規化（post-norm，[arXiv 2605.09992](https://arxiv.org/abs/2605.09992)）；少了這一步，狀態會越傳越大，猜到後面就容易錯。選字直接用 Qwen 的詞向量。訓練時用全部 151,936 個 token，練好的模型只從約 95,000 個裡選：逐字稿出現過的、中文字和英文單字。不在名單裡的 token 不會被猜，但每個 token 還是由 Qwen 決定。

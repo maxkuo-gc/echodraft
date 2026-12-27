@@ -6,8 +6,8 @@ from collections.abc import Sequence
 
 import torch
 
-from qwen3_asr_draft.data import Item, load_batch
-from qwen3_asr_draft.model import Draft
+from qwen3_asr_draft.data import Item
+from qwen3_asr_draft.model import DraftModel
 
 
 def rounds_needed(right: torch.Tensor, tokens: int, k: int) -> int:
@@ -30,23 +30,16 @@ def rounds_needed(right: torch.Tensor, tokens: int, k: int) -> int:
 
 @torch.no_grad()
 def tokens_per_round(
-    draft: Draft, words: torch.Tensor, items: Sequence[Item], rows: int = 16
+    draft: DraftModel, words: torch.Tensor, items: Sequence[Item], rows: int = 16
 ) -> dict[int, float]:
     """Average tokens per round for 1, 2, ... guesses. Without a draft model this is 1."""
     longest = draft.config.guesses
     out_words = draft.out_words(words)
     written, rounds = 0, dict.fromkeys(range(1, longest + 1), 0)
     for first in range(0, len(items), rows):
-        batch = load_batch(items[first : first + rows], longest, draft.config.memory).to(str(words.device))
+        batch = draft.batch(items[first : first + rows]).to(str(words.device))
         with torch.autocast(words.device.type, torch.bfloat16):
-            outputs = draft(
-                draft.join(batch.states),
-                batch.previous,
-                draft.encode_audio(batch.audio, batch.audio_pos),
-                batch.audio_mask,
-                words,
-                batch.first_pos,
-            )
+            outputs = draft.predict(batch, words)
             guesses = torch.stack([draft.pick(output, out_words) for output in outputs], dim=2)
         right = (guesses == batch.targets).cpu()
         # The last real token of a chunk has nothing after it.
@@ -58,7 +51,7 @@ def tokens_per_round(
     return {k: written / max(1, count) for k, count in rounds.items()}
 
 
-def report(draft: Draft, words: torch.Tensor, groups: dict[str, list[Item]]) -> str:
+def report(draft: DraftModel, words: torch.Tensor, groups: dict[str, list[Item]]) -> str:
     longest = draft.config.guesses
     lines = [
         "| Audio | Chunks | "

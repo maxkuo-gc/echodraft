@@ -64,6 +64,19 @@ qwen3-asr-draft try test.wav --model $MODEL --draft my-draft
 
 [docs/training.md](docs/training.md) covers the data, the time and disk space each step takes and the options of `train`.
 
+## The EAGLE-3 baseline
+
+The technical report compares EchoDraft with an EAGLE-3 draft model, and you can train one the same way. It is our own implementation from the papers ([EAGLE-3](https://arxiv.org/abs/2503.01840), with [post-norm](https://arxiv.org/abs/2605.09992)), meant for comparison:
+
+```bash
+qwen3-asr-draft features    --model $MODEL --labels labels --out eagle3-features --design eagle3
+qwen3-asr-draft train       --model $MODEL --features eagle3-features --out my-eagle3
+qwen3-asr-draft evaluate    --model $MODEL --features eagle3-features --draft my-eagle3
+qwen3-asr-draft export-vllm --model $MODEL --draft my-eagle3 --out my-eagle3-vllm
+```
+
+`try` does not run it: EAGLE-3 is decoded in vLLM. See the [training guide](docs/training.md#eagle-3-baseline).
+
 ## How it works
 
 After Qwen3-ASR accepts a token, the draft model gets Qwen's final decoder state at that position, the states after layers 7, 14 and 21 of its 28, the token itself, and Qwen's hidden states at the audio positions after layer 21. One small block turns this into a guess for the next token, and the guess goes back in to make the one after it. A block is built like one of Qwen's decoder layers, but it has no self-attention: its attention looks only at the audio, so there is no cache. Queries and audio keys are rotated by their positions in Qwen's sequence, as Qwen does. The block starts as a copy of Qwen's last decoder layer. The state that goes from one guess to the next passes through an RMSNorm first (post-norm, [arXiv 2605.09992](https://arxiv.org/abs/2605.09992)); without it the state grows with every guess, and guesses beyond the trained ones go wrong. Tokens are picked with Qwen's own embedding matrix. Training uses all 151,936 tokens; the finished draft model picks among about 95,000: those of the transcripts, Chinese characters and English words. A token outside the list is never guessed, and Qwen still decides every token.
