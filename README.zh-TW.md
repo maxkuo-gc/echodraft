@@ -4,11 +4,16 @@
 
 這裡是 [Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)、[Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B)，以及從它們微調出來的模型的完整訓練方法。訓練不需要逐字稿，草稿模型學的是 Qwen3-ASR 自己寫出來的內容。這是 [whisper-draft](https://github.com/maxkuo-gc/whisper-draft) 的 Qwen 版。
 
-[English](README.md) · [訓練說明（英文）](docs/training.md) · [技術報告（英文 PDF）](docs/EchoDraft-report.pdf) · [圖文介紹（英文）](https://huggingface.co/spaces/Maxkuo/echodraft) · 台灣華語微調版的草稿模型：[0.6B](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-EchoDraft)、[1.7B](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-EchoDraft) · 它們的 EAGLE-3 草稿模型：[0.6B](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-eagle3)、[1.7B](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-eagle3)
+[English](README.md) · [訓練說明（英文）](docs/training.md) · [技術報告（英文 PDF）](docs/EchoDraft-report.pdf) · [圖文介紹（英文）](https://huggingface.co/spaces/Maxkuo/echodraft)
+
+| 草稿模型 | 0.6B | 1.7B |
+|---|---|---|
+| 配官方 Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |
+| 配台灣華語微調版 | [Qwen3-ASR-0.6B-zh-TW-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-EchoDraft) | [Qwen3-ASR-1.7B-zh-TW-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-EchoDraft) |
 
 [![Qwen3-ASR-1.7B-zh-TW 在 RTX 3060 Ti 上，不用與使用草稿模型](docs/media/rtx3060ti-1.7b-k5.gif)](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)
 
-上面是一場 10 分鐘的四人會議（AliMeeting，訓練完全沒用過這個語料），切成 144 個說話段，照實際時間重播：Qwen3-ASR-1.7B-zh-TW 不用草稿模型 67.7 秒，每輪猜 5 個 34.4 秒。144 段有 139 段輸出完全相同，另外 5 段差幾個字，原因是 bfloat16 的捨入會讓分數幾乎一樣的兩個字互換，後面的字可能跟著不同。顯示卡用電 2.53 和 1.26 瓦時。這裡的時間含編碼器，細節見[影片](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)。
+示範是用 2026-12-20 公開的草稿模型錄的。上面是一場 10 分鐘的四人會議（AliMeeting，訓練完全沒用過這個語料），切成 144 個說話段，照實際時間重播：Qwen3-ASR-1.7B-zh-TW 不用草稿模型 67.7 秒，每輪猜 5 個 34.4 秒。144 段有 139 段輸出完全相同，另外 5 段差幾個字，原因是 bfloat16 的捨入會讓分數幾乎一樣的兩個字互換，後面的字可能跟著不同。顯示卡用電 2.53 和 1.26 瓦時。這裡的時間含編碼器，細節見[影片](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)。
 
 [![Qwen3-ASR-0.6B-zh-TW 在 RTX 3060 Ti 上，不用與使用草稿模型](docs/media/rtx3060ti-0.6b-k5.gif)](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)
 
@@ -16,30 +21,33 @@
 
 ## 成績
 
-[Qwen3-ASR-0.6B-zh-TW](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW) 與 [Qwen3-ASR-1.7B-zh-TW](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW) 配上公開的草稿模型，在 NVIDIA GeForce RTX 3060 Ti、bfloat16 上一次解一段的解碼時間。四份評測集各取 50 段、台大機器學習課取測試集前 100 段，都沒拿來訓練；會議依說話段切（這幾段的中位數 AliMeeting 3.6 秒、AISHELL-4 17 秒）。只算解碼，暖機後量 3 次取平均；音訊編碼器的時間開不開草稿模型都一樣。
+官方 Qwen3-ASR 配上它的 EchoDraft，解碼變快幾倍：每輪猜 5 個，一次解一段，每個測試集 40 段、每段量 3 次。RTX 3060 Ti 用 PyTorch、CUDA Graphs、bfloat16；Apple M5 用 MLX、Qwen 8-bit。測試集都沒有拿來訓練。
 
-| 評測集 | 0.6B 猜 5 個 | 1.7B 猜 5 個 | 1.7B 猜 7 個 |
-|---|---|---|---|
-| 華語會議，遠場（AliMeeting） | **2.43 倍** | **2.46 倍** | **2.55 倍** |
-| 華語會議（AISHELL-4 測試集） | **2.57 倍** | **2.69 倍** | **2.96 倍** |
-| 英文會議（AMI） | **1.82 倍** | **2.14 倍** | **2.16 倍** |
-| 台灣華語朗讀（Common Voice 19 測試集） | **2.52 倍** | **2.64 倍** | **3.12 倍** |
-| 台大機器學習課，台灣華語夾英文術語（NTUML2021 測試集） | **2.92 倍** | **3.03 倍** | **3.40 倍** |
+| 測試集 | RTX 3060 Ti，0.6B | RTX 3060 Ti，1.7B | Apple M5，0.6B | Apple M5，1.7B |
+|---|---|---|---|---|
+| LibriSpeech test-clean，英文朗讀 | 3.13 倍 | 3.11 倍 | 2.34 倍 | 2.53 倍 |
+| LibriSpeech test-other，英文朗讀 | 2.80 倍 | 2.91 倍 | 2.07 倍 | 2.38 倍 |
+| AISHELL-1 test，華語朗讀 | 2.57 倍 | 2.62 倍 | 1.96 倍 | 2.12 倍 |
+| AliMeeting，華語會議 | 2.26 倍 | 2.35 倍 | 1.70 倍 | 1.96 倍 |
+| AISHELL-4 test，華語會議 | 2.26 倍 | 2.32 倍 | 1.67 倍 | 1.79 倍 |
+| AMI，英文會議 | 2.18 倍 | 2.32 倍 | 1.59 倍 | 1.91 倍 |
+| **平均** | **2.53 倍** | **2.60 倍** | **1.89 倍** | **2.12 倍** |
+| 平均，含音訊編碼器和讀提示的時間 | 1.89 倍 | 2.05 倍 | 1.61 倍 | 1.75 倍 |
 
-這是 2026-12-20 公開、讀 Qwen 第 21 層的版本。大部分段落開與不開的 token 完全相同；其他段落在兩個選項幾乎同分的地方差一兩個詞，因為一次讀好幾個 token 時 bfloat16 的捨入不同。全部 913 句 AMI 與 300 句 Common Voice 上，開與不開的錯誤率差在 0.1 個百分點以內，有增有減；Qwen 用 float32 時，0.6B 的輸出完全相同。用 CUDA Graphs 去掉每次呼叫的固定開銷後，解碼仍快 2.0～3.1 倍（用我們自己的迴圈量，不在這個套件裡）。
+跟 EAGLE-3 的比較、草稿模型該讀哪裡的實驗在[技術報告](docs/EchoDraft-report.pdf)裡；猜 1 到 8 個的數字在各模型頁。台灣華語版的數字在它們自己的模型頁。
 
-在 Apple M5 上（無風扇的 MacBook Air、持續負載；MLX、Qwen 8-bit、草稿模型 float16，用 [examples/mlx_try.py](examples/mlx_try.py) 的迴圈），每輪猜 4 個時，0.6B 解碼快 1.54～2.31 倍，1.7B 快 1.79～2.40 倍。Mac 上猜更多不划算：一次檢查 6 個位置比 5 個明顯貴。換成每輪固定開銷比較小的引擎（例如 vLLM），或好幾段一起解碼時，好處會比較小。
+文字可能有一點不同：一次讀好幾個 token 時捨入不一樣，分數幾乎相同的兩個字可能互換。240 段裡，RTX 3060 Ti 上有 23 段（0.6B）和 12 段（1.7B）不同，M5 上是 3 段和 2 段。CUDA Graphs 的迴圈是我們自己寫的，不在這個套件裡；`try` 用一般的 PyTorch，會比較慢。好幾段一起解碼時，好處會比較小。
 
 ## 試用
 
 ```bash
 uv venv && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
 source .venv/bin/activate
-hf download Maxkuo/Qwen3-ASR-0.6B-zh-TW-draft --local-dir qwen-draft
-qwen3-asr-draft try audio.wav --model Maxkuo/Qwen3-ASR-0.6B-zh-TW --draft qwen-draft
+hf download Maxkuo/Qwen3-ASR-0.6B-EchoDraft --local-dir qwen-draft
+qwen3-asr-draft try audio.wav --model Qwen/Qwen3-ASR-0.6B --draft qwen-draft
 ```
 
-它會把同一個檔案解碼兩次，一次不用、一次使用草稿模型，再印出時間、每輪前進幾個 token、文字相同的段數和轉錄內容。第一次執行會下載 Qwen3-ASR-0.6B-zh-TW；公開的草稿模型只配它訓練時用的那個模型。需要 Python 3.11 到 3.13，可以讀 WAV、FLAC、OGG、MP3。
+它會把同一個檔案解碼兩次，一次不用、一次使用草稿模型，再印出時間、每輪前進幾個 token、文字相同的段數和轉錄內容。第一次執行會下載 Qwen3-ASR-0.6B；公開的草稿模型只配它訓練時用的那個模型。需要 Python 3.11 到 3.13，可以讀 WAV、FLAC、OGG、MP3。
 
 30 秒以內的檔案當作一段來解碼。比 30 秒長的檔案，用 [Silero VAD](https://github.com/snakers4/silero-vad) 切成一段一段的說話，`vad` 這個選配套件會裝好它。
 
@@ -81,11 +89,11 @@ qwen3-asr-draft export-vllm --model $MODEL --draft my-eagle3 --out my-eagle3-vll
 
 Qwen3-ASR 每確定一個 token，草稿模型會拿到幾樣東西：Qwen 在那個位置的最後狀態、28 層裡第 7、14、21 層之後的狀態、那個 token，以及 Qwen 第 21 層在聲音位置的輸出。它用一個小區塊猜出下一個 token，再把猜的結果放回去猜下一個。區塊的做法跟 Qwen 的解碼層一樣，只是沒有自注意力，它的注意力只看聲音，所以不用存快取。查詢和聲音的鍵會依照它們在 Qwen 序列裡的位置旋轉，跟 Qwen 做的一樣。區塊一開始是 Qwen 最後一層解碼層的複本。從一次猜測傳到下一次的狀態，會先經過一次正規化（post-norm，[arXiv 2605.09992](https://arxiv.org/abs/2605.09992)）；少了這一步，狀態會越傳越大，猜到後面就容易錯。選字直接用 Qwen 的詞向量。訓練時用全部 151,936 個 token，練好的模型只從約 95,000 個裡選：逐字稿出現過的、中文字和英文單字。不在名單裡的 token 不會被猜，但每個 token 還是由 Qwen 決定。
 
-讀哪一份狀態影響最大。其他設定都一樣時，0.6B 的草稿模型讀聲音編碼器的輸出，每輪前進 2.83 個 token；讀進 Qwen 最後一層之前的狀態（第 27 層，上一版）是 3.20；讀第 21 層是 3.44（猜 5 個、四份評測集平均、各 3 個種子），詳見[訓練說明](docs/training.md#what-we-learned)。
+讀哪一份狀態影響最大。訓練資料和輪數都相同時，0.6B 的草稿模型讀音訊編碼器經投影器後的輸出，每輪前進 3.33 個 token；讀 Qwen 最後一層（第 28 層）是 3.54；讀第 21 層是 3.89（猜 5 個、六個測試集平均；第 28 層練一次，其他練三次取平均）。第 14 到 24 層差不多。各層與兩個大小的完整結果在[技術報告](docs/EchoDraft-report.pdf)。
 
 上面每個選擇都是選項：`features --memory-layer` 決定讀哪一層（21），`train` 有 `--blocks`、`--no-rope`、`--memory aut`（改看聲音編碼器的輸出，不看 Qwen 的隱藏狀態）、`--carry add`（不做上面說的正規化）、`--no-score-vocab` 和 `--vocab`。預設值就是我們選定的做法。尺寸都從模型讀出來，所以 0.6B 和 1.7B 都能用。
 
-2026-12-20 公開的草稿模型用的是前一版做法（`--carry add --vocab 32768`），這一版程式兩種都能讀。反過來，加入 post-norm 之前的程式讀不了新模型，會停在缺少 `out.weight` 的錯誤。
+2026-12-20 公開的台灣華語草稿模型用的是前一版做法（`--carry add --vocab 32768`），這一版程式兩種都能讀。反過來，加入 post-norm 之前的程式讀不了新模型，會停在缺少 `out.weight` 的錯誤。
 
 配 Qwen3-ASR-0.6B 的版本有 2,100 萬個參數，1.7B 的有 7,130 萬個。
 

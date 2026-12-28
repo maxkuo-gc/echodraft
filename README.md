@@ -4,11 +4,16 @@ Make a Qwen3-ASR model write faster by training a small helper for it. The helpe
 
 This repository contains the complete training recipe for draft models of [Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) and [Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B), and of models fine-tuned from them. You need no transcripts: the draft model learns from what Qwen3-ASR itself writes. It is the Qwen counterpart of [whisper-draft](https://github.com/maxkuo-gc/whisper-draft).
 
-[繁體中文](README.zh-TW.md) · [Training guide](docs/training.md) · [Technical report (PDF)](docs/EchoDraft-report.pdf) · [Illustrated write-up](https://huggingface.co/spaces/Maxkuo/echodraft) · Released models for the Taiwanese Mandarin fine-tunes: [0.6B](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-EchoDraft), [1.7B](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-EchoDraft) · EAGLE-3 draft models for them: [0.6B](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-eagle3), [1.7B](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-eagle3)
+[繁體中文](README.zh-TW.md) · [Training guide](docs/training.md) · [Technical report (PDF)](docs/EchoDraft-report.pdf) · [Illustrated write-up](https://huggingface.co/spaces/Maxkuo/echodraft)
+
+| Draft models | 0.6B | 1.7B |
+|---|---|---|
+| For the official Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |
+| For the Taiwanese Mandarin fine-tunes | [Qwen3-ASR-0.6B-zh-TW-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-EchoDraft) | [Qwen3-ASR-1.7B-zh-TW-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-EchoDraft) |
 
 [![Qwen3-ASR-1.7B-zh-TW on an RTX 3060 Ti, without and with the draft model](docs/media/rtx3060ti-1.7b-k5.gif)](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)
 
-Ten minutes of a four-person meeting from AliMeeting, a corpus not used for training, cut into 144 speech segments and replayed in real time: Qwen3-ASR-1.7B-zh-TW took 67.7 s without the draft model and 34.4 s with 5 guesses per round. 139 of the 144 segments gave identical output; in the other 5, a few words differ, because bfloat16 rounding can swap two almost tied tokens and the next words can then follow a different path. The card used 2.53 Wh and 1.26 Wh. These times include the audio encoder; the [video](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4) has the details.
+The demos were recorded with the draft models released on 2026-12-20. Ten minutes of a four-person meeting from AliMeeting, a corpus not used for training, cut into 144 speech segments and replayed in real time: Qwen3-ASR-1.7B-zh-TW took 67.7 s without the draft model and 34.4 s with 5 guesses per round. 139 of the 144 segments gave identical output; in the other 5, a few words differ, because bfloat16 rounding can swap two almost tied tokens and the next words can then follow a different path. The card used 2.53 Wh and 1.26 Wh. These times include the audio encoder; the [video](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4) has the details.
 
 [![Qwen3-ASR-0.6B-zh-TW on an RTX 3060 Ti, without and with the draft model](docs/media/rtx3060ti-0.6b-k5.gif)](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW-draft/blob/main/demo-rtx3060ti-k5.mp4)
 
@@ -16,30 +21,33 @@ The same meeting with Qwen3-ASR-0.6B-zh-TW: 70.0 s without the draft model and 3
 
 ## Results
 
-Decoding time of [Qwen3-ASR-0.6B-zh-TW](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-zh-TW) and [Qwen3-ASR-1.7B-zh-TW](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-zh-TW) with their released draft models on an NVIDIA GeForce RTX 3060 Ti in bfloat16, one segment at a time, 50 segments from each of four test sets that were not used for training and the first 100 test clips of the NTU machine learning lectures. Meeting segments are cut at speech boundaries (median 3.6 s for these AliMeeting segments, 17 s for AISHELL-4). Decoding time only, the mean of three runs after a warm-up; the audio encoder takes the same time with and without a draft model.
+Decoding speedup of the official Qwen3-ASR with its EchoDraft, 5 guesses per round, one segment at a time, 40 segments from each test set, each timed three times. The RTX 3060 Ti runs PyTorch with CUDA Graphs in bfloat16, the Apple M5 runs MLX with Qwen in 8 bits. None of the test sets is in the training data.
 
-| Test set | 0.6B, 5 guesses | 1.7B, 5 guesses | 1.7B, 7 guesses |
-|---|---|---|---|
-| Mandarin meetings, far-field (AliMeeting) | **2.43x** | **2.46x** | **2.55x** |
-| Mandarin meeting (AISHELL-4 test) | **2.57x** | **2.69x** | **2.96x** |
-| English meetings (AMI) | **1.82x** | **2.14x** | **2.16x** |
-| Taiwan Mandarin, read (Common Voice 19 test) | **2.52x** | **2.64x** | **3.12x** |
-| NTU machine learning lectures, Taiwan Mandarin with English terms (NTUML2021 test) | **2.92x** | **3.03x** | **3.40x** |
+| Test set | RTX 3060 Ti, 0.6B | RTX 3060 Ti, 1.7B | Apple M5, 0.6B | Apple M5, 1.7B |
+|---|---|---|---|---|
+| LibriSpeech test-clean, English, read | 3.13x | 3.11x | 2.34x | 2.53x |
+| LibriSpeech test-other, English, read | 2.80x | 2.91x | 2.07x | 2.38x |
+| AISHELL-1 test, Mandarin, read | 2.57x | 2.62x | 1.96x | 2.12x |
+| AliMeeting, Mandarin meetings | 2.26x | 2.35x | 1.70x | 1.96x |
+| AISHELL-4 test, Mandarin meeting | 2.26x | 2.32x | 1.67x | 1.79x |
+| AMI, English meetings | 2.18x | 2.32x | 1.59x | 1.91x |
+| **Average** | **2.53x** | **2.60x** | **1.89x** | **2.12x** |
+| Average including the audio encoder and the prompt | 1.89x | 2.05x | 1.61x | 1.75x |
 
-These are the draft models that read Qwen's layer 21, released on 2026-12-20. Most segments gave identical tokens; the others differ by a word or two where two choices are almost tied, because reading several tokens at once rounds bfloat16 numbers differently. Over all 913 AMI and 300 Common Voice sentences, the error rate with the draft model was within 0.1 points of the error rate without it, in both directions, and with Qwen in float32 the 0.6B output was identical. With CUDA Graphs, which remove most of the fixed cost of each call, the gains were 2.0 to 3.1 times (measured with our own loop, which is not part of this package).
+The [technical report](docs/EchoDraft-report.pdf) compares EchoDraft with EAGLE-3 and with other sources of audio for the draft model, and the model cards have the numbers for 1 to 8 guesses. The Taiwanese Mandarin models have their own numbers on their cards.
 
-On an Apple M5 (a fanless MacBook Air under sustained load; MLX, 8-bit Qwen, float16 draft model, the loop of [examples/mlx_try.py](examples/mlx_try.py)), 4 guesses per round made decoding 1.54 to 2.31 times faster for 0.6B and 1.79 to 2.40 times for 1.7B. More guesses do not pay there: checking 6 positions at once costs noticeably more than checking 5. In an engine with less overhead per round, such as vLLM, or with several segments decoded together, the gain is smaller.
+The text can differ slightly: reading several tokens at once rounds numbers differently, so two choices that are almost tied can swap. On the RTX 3060 Ti that happened in 23 (0.6B) and 12 (1.7B) of the 240 segments, on the M5 in 3 and 2. The CUDA Graphs loop is our own and not part of this package; `try` uses plain PyTorch and is slower. With several segments decoded together the gain is smaller.
 
 ## Try it
 
 ```bash
 uv venv && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
 source .venv/bin/activate
-hf download Maxkuo/Qwen3-ASR-0.6B-zh-TW-draft --local-dir qwen-draft
-qwen3-asr-draft try audio.wav --model Maxkuo/Qwen3-ASR-0.6B-zh-TW --draft qwen-draft
+hf download Maxkuo/Qwen3-ASR-0.6B-EchoDraft --local-dir qwen-draft
+qwen3-asr-draft try audio.wav --model Qwen/Qwen3-ASR-0.6B --draft qwen-draft
 ```
 
-This decodes the file twice, without and with the draft model, and prints the time, the tokens per round, the number of chunks with identical tokens and the text. The first run downloads Qwen3-ASR-0.6B-zh-TW. The released draft models work only with the checkpoint they were trained for. Python 3.11 to 3.13. WAV, FLAC, OGG and MP3 files work.
+This decodes the file twice, without and with the draft model, and prints the time, the tokens per round, the number of chunks with identical tokens and the text. The first run downloads Qwen3-ASR-0.6B. The released draft models work only with the checkpoint they were trained for. Python 3.11 to 3.13. WAV, FLAC, OGG and MP3 files work.
 
 A file of up to 30 seconds is decoded as one chunk. A longer file is cut into pieces of speech with [Silero VAD](https://github.com/snakers4/silero-vad), which the `vad` extra installs.
 
@@ -81,11 +89,11 @@ qwen3-asr-draft export-vllm --model $MODEL --draft my-eagle3 --out my-eagle3-vll
 
 After Qwen3-ASR accepts a token, the draft model gets Qwen's final decoder state at that position, the states after layers 7, 14 and 21 of its 28, the token itself, and Qwen's hidden states at the audio positions after layer 21. One small block turns this into a guess for the next token, and the guess goes back in to make the one after it. A block is built like one of Qwen's decoder layers, but it has no self-attention: its attention looks only at the audio, so there is no cache. Queries and audio keys are rotated by their positions in Qwen's sequence, as Qwen does. The block starts as a copy of Qwen's last decoder layer. The state that goes from one guess to the next passes through an RMSNorm first (post-norm, [arXiv 2605.09992](https://arxiv.org/abs/2605.09992)); without it the state grows with every guess, and guesses beyond the trained ones go wrong. Tokens are picked with Qwen's own embedding matrix. Training uses all 151,936 tokens; the finished draft model picks among about 95,000: those of the transcripts, Chinese characters and English words. A token outside the list is never guessed, and Qwen still decides every token.
 
-Which states it reads matters most. With everything else the same, the 0.6B draft model advanced 2.83 tokens per round with the audio encoder's output, 3.20 with the states entering Qwen's last layer (layer 27, our previous release) and 3.44 with layer 21 (5 guesses, averaged over four test sets, three seeds each); see the [training guide](docs/training.md#what-we-learned).
+Which states it reads matters most. With the same training data and number of epochs, the 0.6B draft model advanced 3.33 tokens per round with the audio encoder's output after the projector, 3.54 with Qwen's last layer (28) and 3.89 with layer 21 (5 guesses, averaged over the six test sets; one run for layer 28, three for the others). Layers 14 to 24 were about equal. The [technical report](docs/EchoDraft-report.pdf) has all layers and both sizes.
 
 Every choice above is an option: `features --memory-layer` picks the layer (21), and `train` has `--blocks`, `--no-rope`, `--memory aut` for the output of the audio encoder instead of Qwen's hidden states, `--carry add` to leave out the post-norm, `--no-score-vocab` and `--vocab`. The defaults are the recipe we chose.
 
-The draft models released on 2026-12-20 come from the previous recipe (`--carry add --vocab 32768`). This version loads both kinds. A version of this package from before the post-norm cannot load the new ones: it stops with a missing `out.weight`. The sizes are read from the model, so the 0.6B and the 1.7B model both work.
+The Taiwanese Mandarin draft models released on 2026-12-20 come from the previous recipe (`--carry add --vocab 32768`). This version loads both kinds. A version of this package from before the post-norm cannot load the new ones: it stops with a missing `out.weight`. The sizes are read from the model, so the 0.6B and the 1.7B model both work.
 
 For Qwen3-ASR-0.6B the draft model has 21.0 million parameters, for 1.7B 71.3 million.
 
