@@ -71,7 +71,7 @@ An EAGLE-3 draft model to compare EchoDraft with, our own implementation of [arX
 | `--carry` | `post` | Post-norm, as for EchoDraft; `add` is EAGLE-3 without it. |
 | `--audio-aux` | `keep` | `zero` hides the states of Qwen's layers at the audio positions, as a control. It cannot be exported. |
 
-`export-vllm --draft my-eagle3 --model $MODEL --out folder` writes `config.json` and `model.safetensors` for vLLM's `LlamaForCausalLMEagle3`, with the output matrix taken from the Qwen3-ASR model. Post-norm becomes `norm_output`, so your vLLM has to know that setting. The export was checked for names and shapes against vLLM's model code, not by running it in vLLM.
+`export-vllm --draft my-eagle3 --model $MODEL --out folder` writes `config.json` and `model.safetensors` for vLLM's `LlamaForCausalLMEagle3`, with the output matrix taken from the Qwen3-ASR model. Post-norm becomes `norm_output`, so your vLLM has to know that setting. The export was tested with vLLM 0.35.0rc1; the draft models for [0.6B](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-eagle3-postnorm) and [1.7B](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-eagle3-postnorm) were made with it.
 
 ## What we learned
 
