@@ -41,7 +41,7 @@ The text can differ slightly: reading several tokens at once rounds numbers diff
 ## Try it
 
 ```bash
-uv venv && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
+uv venv --python 3.12 && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
 source .venv/bin/activate
 hf download Maxkuo/Qwen3-ASR-0.6B-EchoDraft --local-dir qwen-draft
 qwen3-asr-draft try audio.wav --model Qwen/Qwen3-ASR-0.6B --draft qwen-draft
