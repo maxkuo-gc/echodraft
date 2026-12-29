@@ -1,7 +1,7 @@
 # Contributing
 
 ```bash
-git clone https://github.com/maxkuo-gc/qwen3-asr-draft && cd qwen3-asr-draft
+git clone https://github.com/maxkuo-gc/echodraft && cd echodraft
 uv sync --extra vad
 uv run ruff format . && uv run ruff check . && uv run mypy && uv run pytest
 ```

@@ -1,4 +1,4 @@
-# qwen3-asr-draft
+# EchoDraft
 
 Make a Qwen3-ASR model write faster by training a small helper for it. The helper, called a draft model, guesses the next few tokens. Qwen3-ASR checks all the guesses in one step and keeps only those it agrees with, so Qwen3-ASR still decides every token. This is speculative decoding.
 
@@ -41,13 +41,13 @@ The text can differ slightly: reading several tokens at once rounds numbers diff
 ## Try it
 
 ```bash
-uv venv --python 3.12 && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
+uv venv --python 3.12 && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/echodraft"
 source .venv/bin/activate
 hf download Maxkuo/Qwen3-ASR-0.6B-EchoDraft --local-dir qwen-draft
 qwen3-asr-draft try audio.wav --model Qwen/Qwen3-ASR-0.6B --draft qwen-draft
 ```
 
-This decodes the file twice, without and with the draft model, and prints the time, the tokens per round, the number of chunks with identical tokens and the text. The first run downloads Qwen3-ASR-0.6B. The released draft models work only with the checkpoint they were trained for. Python 3.11 to 3.13. WAV, FLAC, OGG and MP3 files work.
+This decodes the file twice, without and with the draft model, and prints the time, the tokens per round, the number of chunks with identical tokens and the text. The first run downloads Qwen3-ASR-0.6B. The package and its command are called `qwen3-asr-draft`. The released draft models work only with the checkpoint they were trained for. Python 3.11 to 3.13. WAV, FLAC, OGG and MP3 files work.
 
 A file of up to 30 seconds is decoded as one chunk. A longer file is cut into pieces of speech with [Silero VAD](https://github.com/snakers4/silero-vad), which the `vad` extra installs.
 

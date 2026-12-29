@@ -1,4 +1,4 @@
-# qwen3-asr-draft
+# EchoDraft
 
 幫 Qwen3-ASR 模型訓練一個小幫手，讓它寫字變快。小幫手（draft model，草稿模型）先猜接下來幾個字，Qwen3-ASR 一次檢查完，只留下它同意的，所以每個字還是由 Qwen3-ASR 決定。這個做法叫推測解碼（speculative decoding）。
 
@@ -41,13 +41,13 @@
 ## 試用
 
 ```bash
-uv venv --python 3.12 && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/qwen3-asr-draft"
+uv venv --python 3.12 && uv pip install --torch-backend=auto "qwen3-asr-draft[vad] @ git+https://github.com/maxkuo-gc/echodraft"
 source .venv/bin/activate
 hf download Maxkuo/Qwen3-ASR-0.6B-EchoDraft --local-dir qwen-draft
 qwen3-asr-draft try audio.wav --model Qwen/Qwen3-ASR-0.6B --draft qwen-draft
 ```
 
-它會把同一個檔案解碼兩次，一次不用、一次使用草稿模型，再印出時間、每輪前進幾個 token、文字相同的段數和轉錄內容。第一次執行會下載 Qwen3-ASR-0.6B；公開的草稿模型只配它訓練時用的那個模型。需要 Python 3.11 到 3.13，可以讀 WAV、FLAC、OGG、MP3。
+它會把同一個檔案解碼兩次，一次不用、一次使用草稿模型，再印出時間、每輪前進幾個 token、文字相同的段數和轉錄內容。第一次執行會下載 Qwen3-ASR-0.6B。套件和指令的名稱是 `qwen3-asr-draft`；公開的草稿模型只配它訓練時用的那個模型。需要 Python 3.11 到 3.13，可以讀 WAV、FLAC、OGG、MP3。
 
 30 秒以內的檔案當作一段來解碼。比 30 秒長的檔案，用 [Silero VAD](https://github.com/snakers4/silero-vad) 切成一段一段的說話，`vad` 這個選配套件會裝好它。
 
