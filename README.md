@@ -34,7 +34,7 @@ Decoding speedup of the official Qwen3-ASR with its EchoDraft, 5 guesses per rou
 | AISHELL-4 test, Mandarin meeting | 2.26x | 2.32x | 1.67x | 1.79x |
 | AMI, English meetings | 2.18x | 2.32x | 1.59x | 1.91x |
 | **Average** | **2.53x** | **2.60x** | **1.89x** | **2.12x** |
-| Average including the audio encoder and the prompt | 1.89x | 2.05x | 1.61x | 1.75x |
+| Average including the audio encoder and the prompt | 1.90x | 2.03x | 1.61x | 1.75x |
 
 The [technical report](docs/EchoDraft-report.pdf) compares EchoDraft with EAGLE-3 and with other sources of audio for the draft model, and the model cards have the numbers for 1 to 8 guesses. The Taiwanese Mandarin models have their own numbers on their cards.
 
