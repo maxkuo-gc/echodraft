@@ -6,6 +6,8 @@ This repository contains the complete training recipe for draft models of [Qwen3
 
 [繁體中文](README.zh-TW.md) · [Training guide](docs/training.md) · [Technical report (PDF)](docs/EchoDraft-report.pdf) · [Illustrated write-up](https://huggingface.co/spaces/Maxkuo/echodraft)
 
+For the Taiwanese Mandarin fine-tunes there is a faster successor, [EchoDraft-Full](https://github.com/maxkuo-gc/echodraft-full), which drafts the whole sentence at once.
+
 | Draft models | 0.6B | 1.7B |
 |---|---|---|
 | For the official Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |

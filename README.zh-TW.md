@@ -6,6 +6,8 @@
 
 [English](README.md) · [訓練說明（英文）](docs/training.md) · [技術報告（英文 PDF）](docs/EchoDraft-report.pdf) · [圖文介紹（英文）](https://huggingface.co/spaces/Maxkuo/echodraft)
 
+台灣華語微調版另有更快的新方法 [EchoDraft-Full](https://github.com/maxkuo-gc/echodraft-full)，一次產生整句草稿。
+
 | 草稿模型 | 0.6B | 1.7B |
 |---|---|---|
 | 配官方 Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |
