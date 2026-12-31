@@ -43,6 +43,9 @@ class DraftConfig:
     memory_layer: The layer whose output the "deep" memory is, counted like `middle`. New models take 21 (the
         `features` option), the first ones 27 of 28, the input of the last layer. Every config.json says
         which, so this default only serves configs from before the field existed.
+    memory_norm: Whether the "aut" memory goes through a learned RMSNorm first, as the "deep" memory always
+        does. New models use it, so that the two differ only in what they read; the default serves configs
+        from before the field existed.
     carry: Which state goes on to the next guess. "post" passes on the output of the last RMSNorm, the same
         tensor the guess is scored with (post-norm, arXiv 2605.09992). "add" passes on the state before it,
         which grows with every guess, so that guesses beyond the trained ones go wrong. New models use
@@ -63,8 +66,13 @@ class DraftConfig:
     rope_theta: float = 0.0
     memory: str = "aut"
     memory_layer: int = 27
+    memory_norm: bool = False
     carry: str = "add"
     base_model: str = ""
+
+    @property
+    def normalizes_memory(self) -> bool:
+        return self.memory == "deep" or self.memory_norm
 
     def __post_init__(self) -> None:
         if self.carry not in CARRIES:
@@ -121,16 +129,14 @@ class Block(nn.Module):
         self.gate = nn.Linear(c.width, c.hidden, bias=False)
         self.up = nn.Linear(c.width, c.hidden, bias=False)
         self.down = nn.Linear(c.hidden, c.width, bias=False)
-        if (
-            c.memory == "deep"
-        ):  # Qwen's hidden states are not normalized; its layers apply input_layernorm first
+        if c.normalizes_memory:  # Qwen's states are not normalized; its layers apply input_layernorm first
             self.nm = nn.RMSNorm(c.width, eps=c.eps)
 
     def audio(
         self, features: torch.Tensor, pos: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
         batch, n, _ = features.shape
-        if self.config.memory == "deep":
+        if self.config.normalizes_memory:
             features = self.nm(features)
         k = self.kn(self.k(features).view(batch, n, self.config.kv_heads, -1)).transpose(1, 2)
         if self.config.rope_theta:
@@ -353,7 +359,7 @@ class Draft(DraftModel):
             )
             for name, source in pairs:
                 getattr(block, name).load_state_dict({k: v.float() for k, v in source.state_dict().items()})
-            if self.config.memory == "deep":
+            if self.config.normalizes_memory:
                 block.get_submodule("nm").load_state_dict(
                     {k: v.float() for k, v in layer.input_layernorm.state_dict().items()}
                 )

@@ -49,6 +49,7 @@ class Config:
     vocab: int = 0
     rope_theta: float = 0.0
     memory: str = "aut"
+    memory_norm: bool = False
     memory_layer: int = 27
     carry: str = "add"  # "post": the state after the last norm goes on to the next guess
     base_model: str = ""
@@ -72,12 +73,12 @@ class Block(nn.Module):
         self.gate = nn.Linear(c.width, c.hidden, bias=False)
         self.up = nn.Linear(c.width, c.hidden, bias=False)
         self.down = nn.Linear(c.hidden, c.width, bias=False)
-        if c.memory == "deep":
+        if c.memory == "deep" or c.memory_norm:
             self.nm = nn.RMSNorm(c.width, eps=c.eps)
 
     def audio(self, memory: mx.array, offset: int = 0) -> tuple[mx.array, mx.array]:
         b, n, _ = memory.shape
-        if self.c.memory == "deep":
+        if self.c.memory == "deep" or self.c.memory_norm:
             memory = self.nm(memory)
         k = self.kn(self.k(memory).reshape(b, n, self.c.kv_heads, -1)).transpose(0, 2, 1, 3)
         if self.c.rope_theta:

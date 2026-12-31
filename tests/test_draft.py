@@ -48,10 +48,11 @@ def test_rope_depends_only_on_the_distance():
 
 @pytest.mark.parametrize("vocab", [0, 40])
 @pytest.mark.parametrize("memory", ["deep", "aut"])
+@pytest.mark.parametrize("memory_norm", [False, True])
 @pytest.mark.parametrize("carry", ["add", "post"])
-def test_guessing_agrees_with_the_training_pass(vocab, memory, carry):
+def test_guessing_agrees_with_the_training_pass(vocab, memory, memory_norm, carry):
     """Training sees all positions at once, decoding one round at a time, from an absolute position."""
-    config = _with(vocab=vocab, memory=memory, carry=carry)
+    config = _with(vocab=vocab, memory=memory, memory_norm=memory_norm, carry=carry)
     draft, words = _random(config), _words()
     if vocab:
         draft.set_vocab(torch.randperm(1000)[:vocab])

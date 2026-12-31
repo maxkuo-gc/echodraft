@@ -119,6 +119,7 @@ def new_draft(
             vocab=len(vocab_ids) if vocab_ids else 0,
             rope_theta=float(text.rope_theta) if config.rope else 0.0,
             memory=config.memory,
+            memory_norm=config.memory == "aut",
             memory_layer=common_layer(features, len(layers)),
             carry=config.carry,
             base_model=public_name(base_model),

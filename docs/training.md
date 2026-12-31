@@ -50,7 +50,7 @@ The added audio helped mostly where it matched: Common Voice 19 test shares the 
 | `--vocab` | 0 | Train on this many of the most frequent tokens of the transcripts only. 0 for all 151,936. The scores are computed again for the backward pass instead of being stored, so that both sizes fit in 8 GB of GPU memory. |
 | `--no-score-vocab` | off | By default the finished draft model picks only among the tokens of the transcripts, Chinese characters, English words in lower, title or upper case, digits, spaces and pieces of characters (about 95,000 with our data). The models saved after each epoch keep all tokens. |
 | `--no-rope` | rope on | Without it, the blocks do not know where the audio and the token are. |
-| `--memory` | `deep` | What the blocks attend to: Qwen's hidden state at the audio positions after the layer chosen in `features` (`deep`), or the output of the audio encoder (`aut`). |
+| `--memory` | `deep` | What the blocks attend to: Qwen's hidden state at the audio positions after the layer chosen in `features` (`deep`), or the output of the audio encoder (`aut`). Both go through a learned RMSNorm. |
 | `--guesses` | 5 | Tokens to guess in a row. Train more than you will use. |
 | `--budget`, `--max-chunks` | 640, 32 | A batch has at most 32 chunks and at most 640 padded positions (chunks x longest answer). The logits over the vocabulary decide the memory, so batches are filled up to a size and not to a number. |
 | `--features A B` | | Several folders can be mixed. |
