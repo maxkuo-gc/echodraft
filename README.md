@@ -8,6 +8,8 @@ This repository contains the complete training recipe for draft models of [Qwen3
 
 For the Taiwanese Mandarin fine-tunes there is a faster successor, [EchoDraft-Full](https://github.com/maxkuo-gc/echodraft-full), which drafts the whole sentence at once.
 
+To transcribe many recordings at once with these draft models, use [EchoDraft-Batch](https://github.com/maxkuo-gc/echodraft-batch).
+
 | Draft models | 0.6B | 1.7B |
 |---|---|---|
 | For the official Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |

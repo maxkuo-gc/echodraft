@@ -8,6 +8,8 @@
 
 台灣華語微調版另有更快的新方法 [EchoDraft-Full](https://github.com/maxkuo-gc/echodraft-full)，一次產生整句草稿。
 
+如需同時轉寫多段錄音，可搭配這些草稿模型使用 [EchoDraft-Batch](https://github.com/maxkuo-gc/echodraft-batch)。
+
 | 草稿模型 | 0.6B | 1.7B |
 |---|---|---|
 | 配官方 Qwen3-ASR | [Qwen3-ASR-0.6B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-0.6B-EchoDraft) | [Qwen3-ASR-1.7B-EchoDraft](https://huggingface.co/Maxkuo/Qwen3-ASR-1.7B-EchoDraft) |
